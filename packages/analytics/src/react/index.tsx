@@ -2,6 +2,7 @@ import { useOutboundClickAnalytics } from '../hooks/use-outbound-click-analytics
 import { useReportWebVitals } from '../hooks/use-report-web-vitals';
 import { useUETIdSync } from '../hooks/use-uet-id-sync';
 import { useWebAnalytics } from '../hooks/use-web-analytics';
+import { webVitalProperties } from '../hooks/web-vital-properties';
 import {
   type AnalyticsProps,
   IntegrationScripts,
@@ -36,16 +37,7 @@ export function Analytics({
 
   useReportWebVitals((metric) => {
     if (!reportWebVitals) return;
-    const properties = {
-      value: metric.delta,
-      metric_id: metric.id,
-      metric_value: metric.value,
-      metric_delta: metric.delta,
-      metric_rating: metric.rating,
-      metric_navigation_type: metric.navigationType,
-      non_interaction: true, // avoids affecting bounce rate.
-    };
-    track(metric.name, properties);
+    track(metric.name, webVitalProperties(metric));
   });
 
   return (
