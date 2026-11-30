@@ -47,7 +47,7 @@ function inpAttributionProperties(attribution: INPAttribution) {
   ) as Partial<{ [K in keyof typeof properties]: NonNullable<(typeof properties)[K]> }>;
 }
 
-/** The event properties for a web vital; an INP metric with attribution adds its cause. */
+/** The event properties for a web vital; an INP that is not rated good adds its cause. */
 export function webVitalProperties(metric: WebVitalMetric) {
   return {
     value: metric.delta,
@@ -57,7 +57,9 @@ export function webVitalProperties(metric: WebVitalMetric) {
     metric_rating: metric.rating,
     metric_navigation_type: metric.navigationType,
     non_interaction: true, // avoids affecting bounce rate.
-    ...(metric.name === 'INP' && metric.attribution
+    // A good interaction needs no diagnosis, and most are good: the cause is sent only with the
+    // ones worth looking into, so the event stays small for everyone else.
+    ...(metric.name === 'INP' && metric.rating !== 'good' && metric.attribution
       ? inpAttributionProperties(metric.attribution as INPAttribution)
       : {}),
   };

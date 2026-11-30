@@ -85,6 +85,17 @@ describe('webVitalProperties', () => {
     expect(properties.metric_interaction_target).toHaveLength(100);
   });
 
+  it('sends no cause with an interaction rated good', () => {
+    const good = { ...base, value: 80, delta: 80, rating: 'good' };
+    expect(webVitalProperties({ ...good, name: 'INP', attribution: attribution() })).toEqual({
+      ...common,
+      value: 80,
+      metric_value: 80,
+      metric_delta: 80,
+      metric_rating: 'good',
+    });
+  });
+
   it('ignores attribution on other metrics', () => {
     expect(webVitalProperties({ ...base, name: 'LCP', attribution: attribution() })).toEqual(
       common
