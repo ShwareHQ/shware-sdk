@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type * as Vitals from 'web-vitals';
+import type * as Vitals from 'web-vitals/attribution';
 import { useReportWebVitals } from './use-report-web-vitals';
 
 type Handlers = {
@@ -16,7 +16,7 @@ const { handlers, subscriptions } = vi.hoisted(() => {
   const subscriptions = { CLS: 0, LCP: 0, INP: 0, FCP: 0, TTFB: 0 };
   return { handlers, subscriptions };
 });
-vi.mock(import('web-vitals'), () => ({
+vi.mock(import('web-vitals/attribution'), () => ({
   onCLS: (cb) => {
     subscriptions.CLS += 1;
     handlers.CLS = cb;
@@ -39,7 +39,7 @@ vi.mock(import('web-vitals'), () => ({
   },
 }));
 
-const lcp: Vitals.LCPMetric = {
+const lcp: Vitals.LCPMetricWithAttribution = {
   name: 'LCP',
   value: 1234,
   delta: 1234,
@@ -48,6 +48,12 @@ const lcp: Vitals.LCPMetric = {
   entries: [],
   navigationType: 'navigate',
   navigationId: 1,
+  attribution: {
+    timeToFirstByte: 0,
+    resourceLoadDelay: 0,
+    resourceLoadDuration: 0,
+    elementRenderDelay: 0,
+  },
 };
 
 beforeEach(() => {
@@ -76,7 +82,7 @@ describe('useReportWebVitals', () => {
 
     expect(Object.keys(handlers).sort()).toEqual(['CLS', 'FCP', 'INP', 'LCP', 'TTFB']);
 
-    const metric: Vitals.LCPMetric = {
+    const metric: Vitals.LCPMetricWithAttribution = {
       name: 'LCP',
       value: 1234,
       delta: 1234,
@@ -85,6 +91,12 @@ describe('useReportWebVitals', () => {
       entries: [],
       navigationType: 'navigate',
       navigationId: 1,
+      attribution: {
+        timeToFirstByte: 0,
+        resourceLoadDelay: 0,
+        resourceLoadDuration: 0,
+        elementRenderDelay: 0,
+      },
     };
     expect(handlers.LCP).toBeDefined();
     if (!handlers.LCP) throw new Error('LCP handler was not registered');
