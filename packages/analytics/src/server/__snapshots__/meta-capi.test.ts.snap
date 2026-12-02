@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`fuzz: seeded random inputs, as snapshotted > 120 randomized events and identities produce identical payloads 1`] = `"a71a63fb2db251bcb68a4f3399b58d2797e67cc889f852cf3143bbd221f39ae0"`;
+exports[`fuzz: seeded random inputs, as snapshotted > 120 randomized events and identities produce identical payloads 1`] = `"8e656f4d8eeca1473d4404196bd11145cc128d14312e117d5c5fd6b85b942a6c"`;
 
 exports[`getCapiEvent === business SDK normalize(), as snapshotted > a legacy client still sending source_url keeps its event_source_url 1`] = `
 {
@@ -113,7 +113,7 @@ exports[`getCapiEvent === business SDK normalize(), as snapshotted > a purchase 
     "f5first": "fdee430d40bd57deeac186cd9790033d0f06f909a8806e7ce6e717ab7c7d5029",
     "f5last": "28b43e33188f595debd2a6291462a359c16637984083ae351e732394bda94890",
     "fb_login_id": "12345",
-    "fbc": "fb.1.1700000000000.CLK1",
+    "fbc": "fb.1.1700000000000.IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1",
     "fbp": "fb.1.1700000000000.987654",
     "fn": [
       "fdee430d40bd57deeac186cd9790033d0f06f909a8806e7ce6e717ab7c7d5029",
@@ -899,7 +899,7 @@ exports[`getCapiEvent === business SDK normalize(), as snapshotted > synthesizes
   "event_name": "Purchase",
   "event_time": 1780272000,
   "user_data": {
-    "fbc": "fb.1.1780272000000.CLK99",
+    "fbc": "fb.1.1780272000000.IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1",
   },
 }
 `;
@@ -917,7 +917,7 @@ exports[`getCapiEvent === business SDK normalize(), as snapshotted > synthesizes
   "event_name": "Purchase",
   "event_time": 1780272000,
   "user_data": {
-    "fbc": "fb.1.1780272000000.IGNORED",
+    "fbc": "fb.1.1780272000000.IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1_IGNORED",
   },
 }
 `;

@@ -2,10 +2,57 @@ import { describe, expect, it } from 'vitest';
 import {
   googleClickIds,
   linkedinFatId,
+  metaFbc,
   microsoftMsclkid,
   redditClickId,
   redditUuid,
 } from './click-ids';
+
+// Realistic fbclids: the shortest length seen in production (97), and a typical one (180).
+const FBCLID =
+  'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
+const FBCLID_LONG =
+  'IwY2xjawD49gR_YMSPJlNJ85gzDZ8e1LsYnonEZDo4axiGXso5f4pZEI1ioRchB61YQJB8J4SiiTLcRm45YQvB83NIZ9rKcnbrxo89vWWA5FIJ9DxUV5kG1z1pDGXfcFTHy-kYgdjrQIaq8eVArgtIx2-k0cgwYN4HeXfxkLDMPN0nH987x5';
+const EVENT_MS = Date.parse('2026-11-01T00:00:00Z');
+
+describe('metaFbc', () => {
+  it.each([
+    ['97-char', FBCLID],
+    ['180-char', FBCLID_LONG],
+  ])('passes a real %s fbclid on as before', (_label, fbclid) => {
+    const cookie = `fb.1.1789523046215.${fbclid}`;
+    const earlier = `fb.1.1789523046215.${fbclid === FBCLID ? FBCLID_LONG : FBCLID}`;
+    expect(metaFbc({ fbclid }, EVENT_MS)).toBe(`fb.1.${EVENT_MS}.${fbclid}`);
+    expect(metaFbc({ _fbc: cookie, fbclid }, EVENT_MS)).toBe(cookie);
+    expect(metaFbc({ _fbc: earlier, fbclid }, EVENT_MS)).toBe(`fb.1.${EVENT_MS}.${fbclid}`);
+    expect(metaFbc({ _fbc: cookie }, EVENT_MS)).toBe(cookie);
+  });
+
+  it('sends nothing for a placeholder fbclid without a cookie', () => {
+    expect(metaFbc({ fbclid: 'fbclid' }, EVENT_MS)).toBeUndefined();
+    expect(metaFbc({ fbclid: 'test' }, EVENT_MS)).toBeUndefined();
+  });
+
+  it("sends a real click's cookie unchanged past a placeholder fbclid", () => {
+    const cookie = `fb.1.1789523046215.${FBCLID}`;
+    expect(metaFbc({ _fbc: cookie, fbclid: 'fbclid' }, EVENT_MS)).toBe(cookie);
+  });
+
+  it('never sends a cookie holding a placeholder fbclid', () => {
+    const cookie = 'fb.1.1789523046215.fbclid';
+    expect(metaFbc({ _fbc: cookie }, EVENT_MS)).toBeUndefined();
+    expect(metaFbc({ _fbc: cookie, fbclid: 'fbclid' }, EVENT_MS)).toBeUndefined();
+    // oxlint-disable-next-line typescript/no-deprecated -- Exercise the pre-9.0 client compatibility fallback.
+    expect(metaFbc({ fbc: cookie }, EVENT_MS)).toBeUndefined();
+    // A real click on the page still gets its own fbc.
+    expect(metaFbc({ _fbc: cookie, fbclid: FBCLID }, EVENT_MS)).toBe(`fb.1.${EVENT_MS}.${FBCLID}`);
+  });
+
+  it('never sends a cookie that does not parse', () => {
+    expect(metaFbc({ _fbc: 'broken' }, EVENT_MS)).toBeUndefined();
+    expect(metaFbc({ _fbc: `fb.1.1789523046.${FBCLID}` }, EVENT_MS)).toBeUndefined();
+  });
+});
 
 describe('click ids for the conversion senders', () => {
   it('takes the URL click id first and the cookie on a page without one', () => {
