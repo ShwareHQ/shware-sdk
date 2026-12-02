@@ -16,7 +16,7 @@ import {
   formatFbc,
   isGoogleAdsGclid,
   isMsclkid,
-  isPlausibleFbclid,
+  isPlaceholderFbclid,
   parseFbc,
   parseGcl,
   parseUetMsclkid,
@@ -28,25 +28,25 @@ import type { TrackTags } from '../track/types';
  * landing page: a cookie opened by that same `fbclid` is sent as it is, for its creationTime —
  * `resolveClickIdCookies` sets it on the landing document, before any event of the page.
  *
- * A placeholder fbclid (see `isPlausibleFbclid`) is never sent, from the URL or inside a cookie,
- * nor is a cookie that does not parse: the Meta Pixel can write `_fbc` from the URL on its own,
- * so this does not rely on `resolveClickIdCookies` having kept such values out of the cookie.
+ * A placeholder fbclid (see `isPlaceholderFbclid`) is never sent, from the URL or inside a
+ * cookie: the Meta Pixel can write `_fbc` from the URL on its own, so this does not rely on
+ * `resolveClickIdCookies` having kept such a value out of the cookie.
  */
 export function metaFbc(tags: TrackTags, eventTimeMs: number): string | undefined {
   // oxlint-disable-next-line typescript/no-deprecated -- Read pre-9.0 clients only when the canonical cookie tag is absent.
   const raw = tags._fbc ?? tags.fbc;
   const parsed = parseFbc(raw);
-  const cookie = parsed && isPlausibleFbclid(parsed.fbclid) ? parsed : undefined;
-  const fbclid = tags.fbclid && isPlausibleFbclid(tags.fbclid) ? tags.fbclid : undefined;
+  const cookie = parsed && isPlaceholderFbclid(parsed.fbclid) ? undefined : raw;
+  const fbclid = tags.fbclid && !isPlaceholderFbclid(tags.fbclid) ? tags.fbclid : undefined;
   if (fbclid) {
-    if (cookie?.fbclid === fbclid) return cookie.raw;
+    if (parsed?.fbclid === fbclid) return cookie;
     // ref: https://developers.facebook.com/docs/marketing-api/conversions-api/parameters/fbp-and-fbc#2--format-clickid
     // Without the cookie, creationTime is "the timestamp when you first observed or received
     // this fbclid value" — the event's own time is the closest thing the server has to that,
     // and it does not move when a queued or retried batch finally goes out.
     return formatFbc(fbclid, eventTimeMs);
   }
-  return cookie?.raw;
+  return cookie;
 }
 
 /** Meta's `fbp`: the pixel's browser id, a cookie only. */

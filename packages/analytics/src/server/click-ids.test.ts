@@ -8,7 +8,7 @@ import {
   redditUuid,
 } from './click-ids';
 
-// Realistic fbclids: the shortest length seen in production (97), and a typical one (180).
+// Realistic fbclids, 97 and 180 characters.
 const FBCLID =
   'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
 const FBCLID_LONG =
@@ -30,7 +30,7 @@ describe('metaFbc', () => {
 
   it('sends nothing for a placeholder fbclid without a cookie', () => {
     expect(metaFbc({ fbclid: 'fbclid' }, EVENT_MS)).toBeUndefined();
-    expect(metaFbc({ fbclid: 'test' }, EVENT_MS)).toBeUndefined();
+    expect(metaFbc({ fbclid: 'FBCLID' }, EVENT_MS)).toBeUndefined();
   });
 
   it("sends a real click's cookie unchanged past a placeholder fbclid", () => {
@@ -48,9 +48,14 @@ describe('metaFbc', () => {
     expect(metaFbc({ _fbc: cookie, fbclid: FBCLID }, EVENT_MS)).toBe(`fb.1.${EVENT_MS}.${FBCLID}`);
   });
 
-  it('never sends a cookie that does not parse', () => {
-    expect(metaFbc({ _fbc: 'broken' }, EVENT_MS)).toBeUndefined();
-    expect(metaFbc({ _fbc: `fb.1.1789523046.${FBCLID}` }, EVENT_MS)).toBeUndefined();
+  it('still forwards a cookie it cannot parse, as before', () => {
+    expect(metaFbc({ _fbc: 'broken' }, EVENT_MS)).toBe('broken');
+    expect(metaFbc({ _fbc: 'broken', fbclid: 'fbclid' }, EVENT_MS)).toBe('broken');
+  });
+
+  it('does not judge a fbclid by its length or characters', () => {
+    expect(metaFbc({ fbclid: 'CLK1' }, EVENT_MS)).toBe(`fb.1.${EVENT_MS}.CLK1`);
+    expect(metaFbc({ _fbc: 'fb.1.1789523046215.CLK1' }, EVENT_MS)).toBe('fb.1.1789523046215.CLK1');
   });
 });
 

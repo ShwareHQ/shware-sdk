@@ -3,7 +3,7 @@ import { type ClickIdMiddlewareOptions, createClickIdMiddleware } from './middle
 type ServerFn = NonNullable<ReturnType<typeof createClickIdMiddleware>['options']['server']>;
 
 const NOW = Date.parse('2026-01-01T00:00:00Z');
-// A fbclid in the shape of a real one: a placeholder such as `fbclid=test` mints no cookie.
+// A fbclid in the shape of a real one.
 const FBCLID =
   'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
 

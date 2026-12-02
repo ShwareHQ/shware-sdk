@@ -7,7 +7,7 @@ import {
   UET_MSCLKID_COOKIE,
   formatMsclkid,
   formatUetMsclkid,
-  isPlausibleFbclid,
+  isPlaceholderFbclid,
   parseFbc,
   parseGcl,
   parseUetMsclkid,
@@ -17,7 +17,7 @@ import {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-01-01T00:00:00Z').getTime();
-// Realistic fbclids: the shortest length seen in production (97), and typical ones (147–212).
+// Realistic fbclids, 97 to 180 characters.
 const FBCLID =
   'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
 const FBCLID_2 =
@@ -68,23 +68,18 @@ describe('parseFbc', () => {
   });
 });
 
-describe('isPlausibleFbclid', () => {
-  it.each([FBCLID, FBCLID_2, FBCLID_3, 'a'.repeat(20)])('accepts case %#', (value) => {
-    expect(isPlausibleFbclid(value)).toBe(true);
+describe('isPlaceholderFbclid', () => {
+  it.each(['fbclid', 'FBCLID', 'Fbclid'])('excludes %j', (value) => {
+    expect(isPlaceholderFbclid(value)).toBe(true);
   });
 
-  it.each([
-    '',
-    'fbclid',
-    'test',
-    'CLK1',
-    'a'.repeat(19),
-    `${FBCLID}.x`,
-    `${FBCLID} `,
-    `${FBCLID}=`,
-  ])('rejects %j', (value) => {
-    expect(isPlausibleFbclid(value)).toBe(false);
-  });
+  // Meta documents no length or character set, so nothing else is guessed to be fake.
+  it.each([FBCLID, FBCLID_2, FBCLID_3, 'CLK1', 'test', 'a', 'fbclid1', `${FBCLID}.x`])(
+    'lets %j through',
+    (value) => {
+      expect(isPlaceholderFbclid(value)).toBe(false);
+    }
+  );
 });
 
 describe('resolveClickIdCookies — _fbc', () => {
@@ -179,7 +174,7 @@ describe('resolveClickIdCookies — _fbc', () => {
   });
 
   it('mints nothing from a placeholder fbclid', () => {
-    for (const placeholder of ['fbclid', 'test', 'ABC123', 'x'.repeat(19), `${FBCLID}!`]) {
+    for (const placeholder of ['fbclid', 'FBCLID']) {
       const { cookies, fbc } = resolveClickIdCookies({
         domain: null,
         url: `https://shware.io/lp?fbclid=${encodeURIComponent(placeholder)}`,

@@ -11,7 +11,7 @@ import type { ObjectProperties, Options as PixelOptions, StandardEvents } from '
 import { requestUrl } from './setup';
 
 const T0 = new Date('2026-01-01T10:00:00Z');
-// A fbclid in the shape of a real one: a placeholder such as `fbclid=test` is never sent to Meta.
+// A fbclid in the shape of a real one.
 const FBCLID =
   'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
 const fetchMock = vi.fn<typeof globalThis.fetch>();

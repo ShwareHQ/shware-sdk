@@ -9,7 +9,7 @@ import { getServerEvent as redditServerEvent } from './reddit-conversions-api';
 
 const CREATED_AT = '2026-01-10T12:00:00.000Z';
 const CREATED_MS = Date.parse(CREATED_AT);
-// fbclids in the shape of real ones: `metaFbc` sends no placeholder such as `fbclid=test`.
+// fbclids in the shape of real ones.
 const FBCLID =
   'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
 const OLD_FBCLID = `${FBCLID}_OLD`;

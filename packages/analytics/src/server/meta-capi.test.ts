@@ -15,7 +15,7 @@ import { getCapiEvent, sendEvents } from './meta-capi';
 // A minute ago: the senders leave out events older than their API accepts.
 const CREATED_AT = new Date(Date.now() - 60_000).toISOString();
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-// A fbclid in the shape of a real one: `metaFbc` sends no placeholder such as `fbclid=test`.
+// A fbclid in the shape of a real one.
 const FBCLID =
   'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
 
