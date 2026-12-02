@@ -11,9 +11,6 @@ import type { ObjectProperties, Options as PixelOptions, StandardEvents } from '
 import { requestUrl } from './setup';
 
 const T0 = new Date('2026-01-01T10:00:00Z');
-// A fbclid in the shape of a real one.
-const FBCLID =
-  'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
 const fetchMock = vi.fn<typeof globalThis.fetch>();
 
 function eventsBody(): Record<string, unknown>[] {
@@ -79,7 +76,7 @@ describe('a Meta ad click, from landing to the Conversions API', () => {
   it('carries one _fbc and one dedupe id through cookie, wire, pixel and server', async () => {
     // Given: the visitor lands from an ad, and the document response persists the click id —
     // what clickIdMiddleware does in production, run against the real jsdom cookie jar.
-    window.history.replaceState(null, '', `/landing?fbclid=${FBCLID}`);
+    window.history.replaceState(null, '', '/landing?fbclid=CLK99');
     const { resolveClickIdCookies } = await import('../click-id/index');
     const resolved = resolveClickIdCookies({
       domain: null,
@@ -88,7 +85,7 @@ describe('a Meta ad click, from landing to the Conversions API', () => {
     });
     // A Set-Cookie header lands in the jar as name=value; the attributes don't matter here.
     for (const cookie of resolved.cookies) document.cookie = `${cookie.name}=${cookie.value}`;
-    expect(resolved.fbc).toBe(`fb.1.${T0.getTime()}.${FBCLID}`);
+    expect(resolved.fbc).toBe(`fb.1.${T0.getTime()}.CLK99`);
 
     // And: the Meta Pixel script has loaded on the page.
     const { value: fbq } = vi.mockObject<{ value: NonNullable<Window['fbq']> }>({ value() {} });
@@ -107,8 +104,8 @@ describe('a Meta ad click, from landing to the Conversions API', () => {
     if (!purchase) throw new Error('purchase never reached the wire');
     const tags = purchase.tags as Record<string, unknown>;
     expect(tags._fbc).toBe(resolved.fbc);
-    expect(tags.fbclid).toBe(FBCLID);
-    expect(tags.page_location).toContain(`/landing?fbclid=${FBCLID}`);
+    expect(tags.fbclid).toBe('CLK99');
+    expect(tags.page_location).toContain('/landing?fbclid=CLK99');
 
     // And: the pixel fired the mapped event under the event's own id, the one on the wire.
     const trackCalls =
@@ -151,7 +148,7 @@ describe('a Meta ad click, from landing to the Conversions API', () => {
     );
     expect(serverEvent.event_id).toBe(pixelEventId);
     expect(serverEvent.user_data.fbc).toBe(resolved.fbc);
-    expect(serverEvent.event_source_url).toContain(`/landing?fbclid=${FBCLID}`);
+    expect(serverEvent.event_source_url).toContain('/landing?fbclid=CLK99');
     expect(serverEvent.action_source).toBe('website');
     expect(serverEvent.custom_data.value).toBe(49.99);
   });

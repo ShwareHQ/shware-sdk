@@ -3,9 +3,6 @@ import { type ClickIdMiddlewareOptions, createClickIdMiddleware } from './middle
 type ServerFn = NonNullable<ReturnType<typeof createClickIdMiddleware>['options']['server']>;
 
 const NOW = Date.parse('2026-01-01T00:00:00Z');
-// A fbclid in the shape of a real one.
-const FBCLID =
-  'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
 
 type RunInput = {
   url?: string;
@@ -17,7 +14,7 @@ type RunInput = {
 async function run(
   options: Partial<Parameters<typeof createClickIdMiddleware>[0]>,
   {
-    url = `https://shware.io/?fbclid=${FBCLID}`,
+    url = 'https://shware.io/?fbclid=CLK1',
     cookieHeader,
     handlerType = 'router',
     response = new Response('<html></html>', { status: 200 }),
@@ -51,12 +48,12 @@ describe('clickIdMiddleware', () => {
     const response = await run({});
 
     const setCookie = response.headers.get('set-cookie');
-    expect(setCookie).toContain(`_fbc=fb.1.${NOW}.${FBCLID}`);
+    expect(setCookie).toContain(`_fbc=fb.1.${NOW}.CLK1`);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
   });
 
   it('appends one Set-Cookie per resolved cookie', async () => {
-    const response = await run({}, { url: `https://shware.io/?fbclid=${FBCLID}&rdt_cid=RDT1` });
+    const response = await run({}, { url: 'https://shware.io/?fbclid=CLK1&rdt_cid=RDT1' });
 
     const setCookie = response.headers.get('set-cookie');
     expect(setCookie).toContain('_fbc=');
@@ -86,7 +83,7 @@ describe('clickIdMiddleware', () => {
   });
 
   it('forwards domain/secure/refresh options into cookie resolution', async () => {
-    const stillValid = `fb.1.${NOW - 1000}.${FBCLID}`;
+    const stillValid = `fb.1.${NOW - 1000}.CLK1`;
     const response = await run(
       { domain: '.shware.io', refresh: false },
       { url: 'https://shware.io/', cookieHeader: `_fbc=${stillValid}` }
@@ -129,7 +126,7 @@ describe('clickIdMiddleware', () => {
   });
 
   it('does not overwrite an expired-cookie deletion with a stale value', async () => {
-    const expired = `fb.1.${NOW - 91 * 24 * 60 * 60 * 1000}.${FBCLID}`;
+    const expired = `fb.1.${NOW - 91 * 24 * 60 * 60 * 1000}.OLD`;
     const response = await run({}, { url: 'https://shware.io/', cookieHeader: `_fbc=${expired}` });
 
     const setCookie = response.headers.get('set-cookie');

@@ -9,11 +9,6 @@ import { getServerEvent as redditServerEvent } from './reddit-conversions-api';
 
 const CREATED_AT = '2026-01-10T12:00:00.000Z';
 const CREATED_MS = Date.parse(CREATED_AT);
-// fbclids in the shape of real ones.
-const FBCLID =
-  'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
-const OLD_FBCLID = `${FBCLID}_OLD`;
-const NEW_FBCLID = `${FBCLID}_NEW`;
 
 // oxlint-disable-next-line @typescript-eslint/no-explicit-any
 function event(partial: Partial<TrackEvent<any>> = {}): TrackEvent<any> {
@@ -231,46 +226,44 @@ describe('Meta', () => {
 
   it('never times an event ahead of the send, nor the _fbc it synthesizes', () => {
     const ahead = new Date(Date.now() + 5 * 60_000).toISOString();
-    const out = metaServerEvent(event({ created_at: ahead, tags: { fbclid: FBCLID } }), {});
+    const out = metaServerEvent(event({ created_at: ahead, tags: { fbclid: 'CLICK123' } }), {});
     expect(out.event_time).toBe(Math.round(Date.now() / 1000));
-    expect(out.user_data.fbc).toBe(`fb.1.${Date.now()}.${FBCLID}`);
+    expect(out.user_data.fbc).toBe(`fb.1.${Date.now()}.CLICK123`);
   });
 
   it('synthesizes _fbc from a bare fbclid at the event time', () => {
-    const out = metaServerEvent(event({ tags: { fbclid: FBCLID } }), {});
-    expect(out.user_data.fbc).toBe(`fb.1.${CREATED_MS}.${FBCLID}`);
+    const out = metaServerEvent(event({ tags: { fbclid: 'CLICK123' } }), {});
+    expect(out.user_data.fbc).toBe(`fb.1.${CREATED_MS}.CLICK123`);
   });
 
   it('keeps the _fbc cookie opened by the same click, for its creationTime', () => {
-    const cookie = `fb.1.1768046000000.${FBCLID}`;
-    const out = metaServerEvent(event({ tags: { _fbc: cookie, fbclid: FBCLID } }), {});
+    const cookie = 'fb.1.1768046000000.CLICK123';
+    const out = metaServerEvent(event({ tags: { _fbc: cookie, fbclid: 'CLICK123' } }), {});
     expect(out.user_data.fbc).toBe(cookie);
   });
 
   it("keeps a same-click _fbc carrying Meta's appendix", () => {
-    const cookie = `fb.1.1768046000000.${FBCLID}.AQAAAAAA`;
-    const out = metaServerEvent(event({ tags: { _fbc: cookie, fbclid: FBCLID } }), {});
+    const cookie = 'fb.1.1768046000000.CLICK123.AQAAAAAA';
+    const out = metaServerEvent(event({ tags: { _fbc: cookie, fbclid: 'CLICK123' } }), {});
     expect(out.user_data.fbc).toBe(cookie);
   });
 
   it("lets this page's fbclid win over the cookie of an earlier click", () => {
-    const tags = { _fbc: `fb.1.1767000000000.${OLD_FBCLID}`, fbclid: NEW_FBCLID };
-    expect(metaServerEvent(event({ tags }), {}).user_data.fbc).toBe(
-      `fb.1.${CREATED_MS}.${NEW_FBCLID}`
-    );
+    const tags = { _fbc: 'fb.1.1767000000000.OLD', fbclid: 'NEW' };
+    expect(metaServerEvent(event({ tags }), {}).user_data.fbc).toBe(`fb.1.${CREATED_MS}.NEW`);
   });
 
   it('falls back to the cookies on a page without a click id', () => {
-    const tags = { _fbc: `fb.1.1767000000000.${OLD_FBCLID}`, _fbp: 'fb.1.1767000000000.42' };
+    const tags = { _fbc: 'fb.1.1767000000000.OLD', _fbp: 'fb.1.1767000000000.42' };
     const out = metaServerEvent(event({ tags }), {});
-    expect(out.user_data.fbc).toBe(`fb.1.1767000000000.${OLD_FBCLID}`);
+    expect(out.user_data.fbc).toBe('fb.1.1767000000000.OLD');
     expect(out.user_data.fbp).toBe('fb.1.1767000000000.42');
   });
 
   it('still reads fbc / fbp from clients older than 9.0.0', () => {
-    const tags = { fbc: `fb.1.1767000000000.${OLD_FBCLID}`, fbp: 'fb.1.1767000000000.42' };
+    const tags = { fbc: 'fb.1.1767000000000.OLD', fbp: 'fb.1.1767000000000.42' };
     const out = metaServerEvent(event({ tags }), {});
-    expect(out.user_data.fbc).toBe(`fb.1.1767000000000.${OLD_FBCLID}`);
+    expect(out.user_data.fbc).toBe('fb.1.1767000000000.OLD');
     expect(out.user_data.fbp).toBe('fb.1.1767000000000.42');
   });
 

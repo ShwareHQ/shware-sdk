@@ -1156,6 +1156,10 @@ the landing URL:
 A browser id is only ever re-issued, never created: the pixel creates it. Nothing is written for
 OpenAI once the visitor has opted out of oaiq (`__oaiq_consent=false`).
 
+The placeholder `?fbclid=fbclid`, typed by hand to check an ad's destination URL, is not a click:
+no `_fbc` is written from it, the cookie of a real earlier click is kept, and a cookie holding it
+is cleared. Every other `fbclid` is taken as it is — Meta documents no length or character set.
+
 `domain` is required: in production the site's registrable domain (e.g. `.example.com`), where
 the pixels write theirs — a host-only cookie would be a second cookie of the same name, which
 the pixels read in its place or delete. `null` (host-only) is only for `localhost`:

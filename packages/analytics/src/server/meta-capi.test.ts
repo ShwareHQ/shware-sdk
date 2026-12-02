@@ -15,9 +15,6 @@ import { getCapiEvent, sendEvents } from './meta-capi';
 // A minute ago: the senders leave out events older than their API accepts.
 const CREATED_AT = new Date(Date.now() - 60_000).toISOString();
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-// A fbclid in the shape of a real one.
-const FBCLID =
-  'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
 
 // oxlint-disable-next-line @typescript-eslint/no-explicit-any
 function event(partial: Partial<TrackEvent<any>> = {}): TrackEvent<any> {
@@ -70,7 +67,7 @@ describe('getCapiEvent === business SDK normalize(), as snapshotted', () => {
         tags: {
           page_location: 'https://shop.example/checkout?step=2',
           _fbp: 'fb.1.1700000000000.987654',
-          _fbc: `fb.1.1700000000000.${FBCLID}`,
+          _fbc: 'fb.1.1700000000000.CLK1',
           idempotency_key: 'idem-1',
         },
         properties: {
@@ -210,9 +207,9 @@ describe('getCapiEvent === business SDK normalize(), as snapshotted', () => {
   });
 
   it('synthesizes _fbc from a bare fbclid at the event time, like the SDK path', () => {
-    expectSamePayload(event({ tags: { fbclid: FBCLID } }));
+    expectSamePayload(event({ tags: { fbclid: 'CLK99' } }));
     // A real cookie outranks synthesis.
-    expectSamePayload(event({ tags: { fbclid: `${FBCLID}_IGNORED`, _fbc: 'fb.1.111.REAL' } }));
+    expectSamePayload(event({ tags: { fbclid: 'IGNORED', _fbc: 'fb.1.111.REAL' } }));
   });
 
   it('tags-only identity: fbp, madid, ip — and tags.ip outranks the caller ip', () => {
@@ -379,12 +376,12 @@ describe('fuzz: seeded random inputs, as snapshotted', () => {
           ]),
         },
         tags: {
-          fbclid: maybe(`${FBCLID}_${i}`),
-          _fbc: maybe(`fb.1.1700000000000.${pick([`${FBCLID}_COOKIE`, `${FBCLID}_${i}`])}`),
+          fbclid: maybe(`CLK${i}`),
+          _fbc: maybe(`fb.1.1700000000000.${pick(['COOKIE', `CLK${i}`])}`),
           _fbp: maybe('fb.1.1700000000000.987654'),
           // clients older than 9.0.0
           // oxlint-disable-next-line typescript/no-deprecated -- Include pre-9.0 clients in differential compatibility coverage.
-          fbc: maybe(`fb.1.1700000000000.${FBCLID}_LEGACY`),
+          fbc: maybe('fb.1.1700000000000.LEGACY'),
           // oxlint-disable-next-line typescript/no-deprecated -- Include pre-9.0 clients in differential compatibility coverage.
           fbp: maybe('fb.1.1700000000000.123456'),
           advertising_id: maybe('IDFA-1'),
@@ -477,7 +474,7 @@ describe('the normalization rules, pinned to concrete hashes', () => {
         fb_login_id: '12345',
         fb_page_id: 'page-1',
       },
-      { fbc: `fb.1.1700000000000.${FBCLID}`, fbp: 'fb.1.1.987', advertising_id: 'IDFA-1' }
+      { fbc: 'fb.1.1.CLK', fbp: 'fb.1.1.987', advertising_id: 'IDFA-1' }
     );
     expect(out).toMatchObject({
       external_id: ['user-123'],
@@ -485,13 +482,13 @@ describe('the normalization rules, pinned to concrete hashes', () => {
       client_user_agent: 'UA/1.0',
       fb_login_id: '12345',
       page_id: 'page-1',
-      fbc: `fb.1.1700000000000.${FBCLID}`,
+      fbc: 'fb.1.1.CLK',
       fbp: 'fb.1.1.987',
       madid: 'IDFA-1',
     });
   });
 
-  it('fbc: never sent for a placeholder fbclid, from the URL or the cookie', () => {
+  it('fbc: never sent for the placeholder fbclid, from the URL or the cookie', () => {
     expect(userData({}, { fbclid: 'fbclid' })).not.toHaveProperty('fbc');
     expect(userData({}, { _fbc: 'fb.1.1789523046215.fbclid' })).not.toHaveProperty('fbc');
   });

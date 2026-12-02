@@ -8,20 +8,15 @@ import {
   redditUuid,
 } from './click-ids';
 
-// Realistic fbclids, 97 and 180 characters.
-const FBCLID =
-  'IwAR3kQm8ZtPx1LdVw5nYc0HbRj7Go2UeSa-FiK4oNrTlM6_pXyDqBvW9zCuEhJA_aem_AbCdEf0GhIjKlMnOpQrStUvWxYz1';
-const FBCLID_LONG =
-  'IwY2xjawD49gR_YMSPJlNJ85gzDZ8e1LsYnonEZDo4axiGXso5f4pZEI1ioRchB61YQJB8J4SiiTLcRm45YQvB83NIZ9rKcnbrxo89vWWA5FIJ9DxUV5kG1z1pDGXfcFTHy-kYgdjrQIaq8eVArgtIx2-k0cgwYN4HeXfxkLDMPN0nH987x5';
+// The click id of Meta's own documentation example, and a second value to stand for another click.
+const FBCLID = 'IwAR2F4-dbP0l7Mn1IawQQGCINEz7PYXQvwjNwB_qa2ofrHyiLjcbCRxTDMgk';
+const FBCLID_2 = 'ABC123';
 const EVENT_MS = Date.parse('2026-11-01T00:00:00Z');
 
 describe('metaFbc', () => {
-  it.each([
-    ['97-char', FBCLID],
-    ['180-char', FBCLID_LONG],
-  ])('passes a real %s fbclid on as before', (_label, fbclid) => {
+  it.each([FBCLID, FBCLID_2])('passes the fbclid %j on as before', (fbclid) => {
     const cookie = `fb.1.1789523046215.${fbclid}`;
-    const earlier = `fb.1.1789523046215.${fbclid === FBCLID ? FBCLID_LONG : FBCLID}`;
+    const earlier = `fb.1.1789523046215.${fbclid === FBCLID ? FBCLID_2 : FBCLID}`;
     expect(metaFbc({ fbclid }, EVENT_MS)).toBe(`fb.1.${EVENT_MS}.${fbclid}`);
     expect(metaFbc({ _fbc: cookie, fbclid }, EVENT_MS)).toBe(cookie);
     expect(metaFbc({ _fbc: earlier, fbclid }, EVENT_MS)).toBe(`fb.1.${EVENT_MS}.${fbclid}`);
