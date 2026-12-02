@@ -88,6 +88,19 @@ export function parseFbc(
   return { raw, creationTime, fbclid };
 }
 
+// ref: https://developers.facebook.com/docs/marketing-api/conversions-api/parameters/fbp-and-fbc
+// Meta documents fbclid as an opaque, case-sensitive value: no length, no character set. So
+// nothing is inferred from a value's shape — only values known to be typed by hand are excluded.
+// `?fbclid=fbclid` comes from opening an ad's destination URL to check it; once minted into
+// `_fbc` it would reach the Conversions API for 90 days, which Events Manager flags as "Server
+// sending modified fbclid value in fbc parameter".
+const PLACEHOLDER_FBCLIDS = new Set(['fbclid']);
+
+/** Whether a fbclid is a known hand-typed placeholder rather than a click id issued by Meta. */
+export function isPlaceholderFbclid(value: string): boolean {
+  return PLACEHOLDER_FBCLIDS.has(value.toLowerCase());
+}
+
 /**
  * Build a fresh `_fbc` value. subdomainIndex is the cookie's domain level (com=0, example.com=1,
  * www.example.com=2); 1 is correct for an apex-hosted cookie.
@@ -271,12 +284,16 @@ export function resolveClickIdCookies(
   const del = (name: string) => cookies.push({ name, value: '', maxAge: 0, ...base });
 
   // --- Meta _fbc ---
+  // A placeholder fbclid (see `isPlaceholderFbclid`) counts as no click: it neither mints a cookie
+  // nor displaces the one of a real earlier click. A cookie holding one is a malformed leftover.
   const urlFbclid = params.get('fbclid') || undefined;
-  const existingFbc = parseFbc(jar[FBC_COOKIE], now);
+  const realUrlFbclid = urlFbclid && !isPlaceholderFbclid(urlFbclid) ? urlFbclid : undefined;
+  const parsedFbc = parseFbc(jar[FBC_COOKIE], now);
+  const existingFbc = parsedFbc && !isPlaceholderFbclid(parsedFbc.fbclid) ? parsedFbc : undefined;
 
-  if (urlFbclid && urlFbclid !== existingFbc?.fbclid) {
+  if (realUrlFbclid && realUrlFbclid !== existingFbc?.fbclid) {
     // A new click always wins and opens a fresh 90-day window.
-    const raw = formatFbc(urlFbclid, now, subdomainIndex);
+    const raw = formatFbc(realUrlFbclid, now, subdomainIndex);
     set(FBC_COOKIE, raw, FBC_TTL_MS);
     result.fbc = raw;
   } else if (existingFbc) {
@@ -290,7 +307,7 @@ export function resolveClickIdCookies(
       if (refresh) set(FBC_COOKIE, existingFbc.raw, remainingMs);
     }
   } else if (jar[FBC_COOKIE]) {
-    // Malformed leftover — clear it rather than forwarding it to Meta.
+    // Malformed leftover (a placeholder fbclid included) — clear it rather than forwarding it to Meta.
     del(FBC_COOKIE);
   }
 

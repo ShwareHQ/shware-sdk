@@ -7,6 +7,7 @@ import {
   UET_MSCLKID_COOKIE,
   formatMsclkid,
   formatUetMsclkid,
+  isPlaceholderFbclid,
   parseFbc,
   parseGcl,
   parseUetMsclkid,
@@ -57,6 +58,23 @@ describe('parseFbc', () => {
     ['future creationTime', `fb.1.${NOW + 2 * DAY_MS}.ABC`],
   ])('rejects %s', (_label, value) => {
     expect(parseFbc(value, NOW)).toBeUndefined();
+  });
+});
+
+describe('isPlaceholderFbclid', () => {
+  it.each(['fbclid', 'FBCLID', 'Fbclid'])('excludes %j', (value) => {
+    expect(isPlaceholderFbclid(value)).toBe(true);
+  });
+
+  // Meta documents no length or character set, so nothing else is guessed to be fake.
+  it.each([
+    'ABC123',
+    'test',
+    'a',
+    'fbclid1',
+    'IwAR2F4-dbP0l7Mn1IawQQGCINEz7PYXQvwjNwB_qa2ofrHyiLjcbCRxTDMgk',
+  ])('lets %j through', (value) => {
+    expect(isPlaceholderFbclid(value)).toBe(false);
   });
 });
 
@@ -149,6 +167,45 @@ describe('resolveClickIdCookies — _fbc', () => {
   it('rebuilds when a fresh fbclid accompanies a malformed cookie', () => {
     const { cookie } = fbcCookie('https://shware.io/?fbclid=NEW', '_fbc=broken');
     expect(cookie?.value).toBe(`fb.1.${NOW}.NEW`);
+  });
+
+  it('mints nothing from the placeholder fbclid', () => {
+    for (const placeholder of ['fbclid', 'FBCLID']) {
+      const { cookies, fbc } = resolveClickIdCookies({
+        domain: null,
+        url: `https://shware.io/lp?fbclid=${placeholder}`,
+        now: NOW,
+      });
+      expect(cookies).toEqual([]);
+      expect(fbc).toBeUndefined();
+    }
+  });
+
+  it("keeps a real click's cookie through a later placeholder visit", () => {
+    const existing = `fb.1.${NOW}.ABC123`;
+    const later = NOW + 10 * DAY_MS;
+    const { cookie, fbc } = fbcCookie(
+      'https://shware.io/lp?fbclid=fbclid',
+      `_fbc=${existing}`,
+      later
+    );
+    expect(cookie).toMatchObject({ value: existing, maxAge: ((90 - 10) * DAY_MS) / 1000 });
+    expect(fbc).toBe(existing);
+  });
+
+  it('deletes a cookie holding the placeholder fbclid instead of re-issuing it', () => {
+    const placeholder = `_fbc=fb.1.${NOW}.fbclid`;
+    for (const url of ['https://shware.io/', 'https://shware.io/lp?fbclid=fbclid']) {
+      const { cookie, fbc } = fbcCookie(url, placeholder);
+      expect(cookie).toMatchObject({ value: '', maxAge: 0 });
+      expect(fbc).toBeUndefined();
+    }
+  });
+
+  it('replaces a cookie holding the placeholder fbclid when a real click arrives', () => {
+    const { cookie, fbc } = fbcCookie('https://shware.io/?fbclid=NEW', `_fbc=fb.1.${NOW}.fbclid`);
+    expect(cookie).toMatchObject({ value: `fb.1.${NOW}.NEW`, maxAge: (90 * DAY_MS) / 1000 });
+    expect(fbc).toBe(`fb.1.${NOW}.NEW`);
   });
 
   it('is a no-op with no fbclid and no cookie', () => {

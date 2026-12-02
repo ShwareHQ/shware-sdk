@@ -487,6 +487,11 @@ describe('the normalization rules, pinned to concrete hashes', () => {
       madid: 'IDFA-1',
     });
   });
+
+  it('fbc: never sent for the placeholder fbclid, from the URL or the cookie', () => {
+    expect(userData({}, { fbclid: 'fbclid' })).not.toHaveProperty('fbc');
+    expect(userData({}, { _fbc: 'fb.1.1789523046215.fbclid' })).not.toHaveProperty('fbc');
+  });
 });
 
 describe('client_user_agent: the event tag, else the caller data', () => {
