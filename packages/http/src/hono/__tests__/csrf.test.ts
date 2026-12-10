@@ -410,4 +410,9 @@ describe('CSRF Protection', () => {
       expect(res.status).toBe(403);
     });
   });
+
+  it('rejects an ignore rule with a wildcard inside a segment, which hono 5 would never match', () => {
+    expect(() => csrf({ ignores: ['/files/*.pdf'] })).toThrow(/inside a path segment/);
+    expect(() => csrf({ ignores: ['/webhook/*'] })).not.toThrow();
+  });
 });

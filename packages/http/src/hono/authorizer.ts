@@ -4,6 +4,7 @@ import { RegExpRouter } from 'hono/router/reg-exp-router';
 import { SmartRouter } from 'hono/router/smart-router';
 import { TrieRouter } from 'hono/router/trie-router';
 import { Status } from '../error/status';
+import { assertRulePath } from './rules';
 
 type Methods = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 
@@ -25,6 +26,7 @@ export function authorizer({
   const router = new SmartRouter<null>({ routers: [new RegExpRouter(), new TrieRouter()] });
 
   for (const rule of rules) {
+    assertRulePath('authorizer', typeof rule === 'string' ? rule : rule.path);
     if (typeof rule === 'string') {
       router.add(METHOD_NAME_ALL, rule, null);
     } else if (rule.methods && rule.methods.length > 0) {
