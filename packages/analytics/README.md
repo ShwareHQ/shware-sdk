@@ -182,10 +182,14 @@ so screen changes are tracked as page views.
 integration of the same name, on the official `posthog-react-native` client: every `track()` reaches
 PostHog under the same name and properties as on the web, `identify` identifies the person by the
 user's id and `reset()` resets it, and exceptions go to the same project's error tracking. Install
-the library and the Expo modules it reads the device, app and storage from:
+the library, its native plugin and the Expo modules it reads the device, app and storage from.
+Both `posthog-react-native` 4.87+ and 5.x work; 5.x needs `@posthog/react-native-plugin` 3 for gzip,
+session replay and native crashes, and sends to `/i/v1/analytics/events` (a reverse proxy must
+forward it, see PostHog's
+[migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native/MIGRATION.md)):
 
 ```bash
-npx expo install posthog-react-native expo-file-system expo-application expo-device expo-localization
+npx expo install posthog-react-native @posthog/react-native-plugin expo-file-system expo-application expo-device expo-localization
 ```
 
 ```ts

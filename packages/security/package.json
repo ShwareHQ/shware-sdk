@@ -45,15 +45,15 @@
   "dependencies": {
     "@shware/utils": "workspace:^",
     "cookie": "^2.0.2",
-    "jose": "^6.2.18",
-    "path-to-regexp": "^9.0.0"
+    "jose": "^6.3.1",
+    "path-to-regexp": "^9.0.1"
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
-    "@types/node": "^26.6.6",
-    "ioredis": "^6.0.0",
+    "@types/node": "^26.6.11",
+    "ioredis": "^6.1.1",
     "typescript": "7.0.2",
-    "vitest": "^5.1.1",
+    "vitest": "^5.1.2",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
