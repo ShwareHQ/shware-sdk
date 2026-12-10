@@ -6,6 +6,7 @@ import { RegExpRouter } from 'hono/router/reg-exp-router';
 import { SmartRouter } from 'hono/router/smart-router';
 import { TrieRouter } from 'hono/router/trie-router';
 import { Status } from '../error/status';
+import { assertRulePath } from './rules';
 
 type HTTPMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS';
 
@@ -113,6 +114,7 @@ export function csrf(config: CSRFConfig = {}): MiddlewareHandler {
   // register ignore rules
   if (config.ignores) {
     for (const rule of config.ignores) {
+      assertRulePath('csrf', typeof rule === 'string' ? rule : rule.path);
       if (typeof rule === 'string') {
         router.add(METHOD_NAME_ALL, rule, true);
       } else if (rule.methods && rule.methods.length > 0) {

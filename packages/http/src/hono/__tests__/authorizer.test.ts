@@ -523,7 +523,7 @@ describe('authorizer', () => {
           auth,
           rules: [
             { path: '/api/user@email.com' },
-            { path: '/files/*.pdf' },
+            { path: '/files/:name{.+\\.pdf}' },
             { path: '/path-with-dash' },
             { path: '/path_with_underscore' },
           ],
@@ -547,6 +547,18 @@ describe('authorizer', () => {
 
       const underscoreRes = await app.request('/path_with_underscore');
       expect(underscoreRes.status).toBe(401);
+    });
+
+    it('rejects a rule with a wildcard inside a segment, which hono 5 would never match', () => {
+      const auth: AuthorizerConfig['auth'] = {
+        isAuthenticated: vi.fn<(request: Request) => Promise<boolean>>().mockResolvedValue(false),
+      };
+      expect(() => authorizer({ auth, rules: ['/files/*.pdf'] })).toThrow(/inside a path segment/);
+      expect(() =>
+        authorizer({ auth, rules: [{ path: '/files/*.pdf', methods: ['GET'] }] })
+      ).toThrow(/inside a path segment/);
+      // A trailing wildcard still matches every depth.
+      expect(() => authorizer({ auth, rules: ['/files/*'] })).not.toThrow();
     });
 
     it('should handle URLs with query parameters and fragments', async () => {
