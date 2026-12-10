@@ -1,5 +1,21 @@
 # @shware/analytics
 
+## 16.10.0
+
+### Minor Changes
+
+- ab790be: `@shware/analytics/native/posthog` accepts `posthog-react-native` 5.x as well as 4.87+ (peer
+  `^4.87.0 || ^5.0.0`); the integration's calls (`capture`, `identify` with an id, `reset`,
+  `captureException`, `before_send`) are unchanged in 5.x. The `react` / `react-dom` peers drop to
+  `^19.3.0`, the version Expo SDK 58 pins.
+
+### Patch Changes
+
+- ab790be: Refresh dependencies: `@posthog/types` 1.428, `jose` 6.3, `path-to-regexp` 9.0.1. The `@shware/utils`
+  `react` peer drops to `^19.3.0`, the version Expo SDK 58 pins.
+- Updated dependencies [ab790be]
+  - @shware/utils@2.0.5
+
 ## 16.9.1
 
 ### Patch Changes
