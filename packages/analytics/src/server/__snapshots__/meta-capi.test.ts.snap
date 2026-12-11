@@ -218,23 +218,29 @@ exports[`getCapiEvent === business SDK normalize(), as snapshotted > action_sour
 }
 `;
 
-exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app event carries the same sparse extinfo object 1`] = `
+exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app event carries extinfo as the documented 16-string array 1`] = `
 {
   "action_source": "app",
   "app_data": {
     "advertiser_tracking_enabled": true,
-    "extinfo": {
-      "0": "i2",
-      "1": "com.example.app",
-      "10": 844,
-      "11": "3",
-      "2": "7",
-      "3": "7.4.0",
-      "4": "19.0",
-      "5": "iPhone17,1",
-      "6": "en-US",
-      "9": 390,
-    },
+    "extinfo": [
+      "i2",
+      "com.example.app",
+      "7",
+      "7.4.0",
+      "19.0",
+      "iPhone17,1",
+      "en-US",
+      "",
+      "",
+      "390",
+      "844",
+      "3",
+      "",
+      "",
+      "",
+      "",
+    ],
     "install_referrer": "utm_source=meta",
   },
   "custom_data": {
@@ -252,23 +258,29 @@ exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app even
 }
 `;
 
-exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app event carries the same sparse extinfo object 2`] = `
+exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app event carries extinfo as the documented 16-string array 2`] = `
 {
   "action_source": "app",
   "app_data": {
     "advertiser_tracking_enabled": true,
-    "extinfo": {
-      "0": "a2",
-      "1": "com.example.app",
-      "10": 844,
-      "11": "3",
-      "2": "7",
-      "3": "7.4.0",
-      "4": "19.0",
-      "5": "iPhone17,1",
-      "6": "en-US",
-      "9": 390,
-    },
+    "extinfo": [
+      "a2",
+      "com.example.app",
+      "7",
+      "7.4.0",
+      "19.0",
+      "iPhone17,1",
+      "en-US",
+      "",
+      "",
+      "390",
+      "844",
+      "3",
+      "",
+      "",
+      "",
+      "",
+    ],
     "install_referrer": "utm_source=meta",
   },
   "custom_data": {
@@ -286,7 +298,7 @@ exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app even
 }
 `;
 
-exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app event carries the same sparse extinfo object 3`] = `
+exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app event carries extinfo as the documented 16-string array 3`] = `
 {
   "action_source": "other",
   "custom_data": {
@@ -304,7 +316,7 @@ exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app even
 }
 `;
 
-exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app event carries the same sparse extinfo object 4`] = `
+exports[`getCapiEvent === business SDK normalize(), as snapshotted > an app event carries extinfo as the documented 16-string array 4`] = `
 {
   "action_source": "other",
   "custom_data": {

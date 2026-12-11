@@ -12,6 +12,9 @@
  * agree — email, phone, gender, country — and its adoption-tracking appendix (`<hash>.<token>`)
  * is stripped for the same reason.
  *
+ * One deliberate difference on valid input: an app event's `extinfo` is the documented 16-string
+ * array, not the business SDK's sparse object, which Meta rejects (see `EXTINFO_LENGTH`).
+ *
  * Two deliberate behavior differences from the business SDK, both on invalid input only:
  * an invalid field (malformed email, non-ISO country, letters in a phone) is dropped from
  * user_data instead of throwing inside `execute()` and costing the whole batch; an invalid
@@ -289,11 +292,22 @@ function getCustomData({ name, properties }: TrackEvent<any>): Record<string, un
 }
 
 /**
- * `extinfo` is keyed by field index. The business SDK builds the same object and leaves unset
- * indexes out when it serializes; the documented 16-element array is what the Graph endpoint
- * decodes this into. Indexes: 0 version, 1 package, 2 short version, 3 long version, 4 OS
- * version, 5 device model, 6 locale, 9 screen width, 10 height, 11 density.
+ * `extinfo` is the 16-element array of strings Meta documents for app events: "This parameter is
+ * an array", and "all values are required and must be in the order indexed below. If a value is
+ * missing, fill with an empty string as a placeholder." Indexes: 0 extinfo version, 1 package
+ * name, 2 short version, 3 long version, 4 OS version, 5 device model, 6 locale, 7 timezone
+ * abbreviation, 8 carrier, 9 screen width, 10 screen height, 11 screen density, 12 CPU cores,
+ * 13 external storage size (GB), 14 free external storage (GB), 15 device timezone.
+ *
+ * The business SDK, and this sender until 16.10, sent an object keyed by index with the unknown
+ * indexes left out and the screen size as numbers. In production (2026-12) every request carrying
+ * an app event in that shape came back 400, `error_subcode` 2804043 ("Invalid extended device
+ * info parameter"), which fails the whole request, web events included. This is the one place the
+ * payload deliberately differs from the business SDK's.
+ * https://developers.facebook.com/docs/marketing-api/conversions-api/app-events
  */
+export const EXTINFO_LENGTH = 16;
+
 /**
  * The `extinfo` version of an app event's OS — `i2` for iOS, `a2` for Android, the only two Meta
  * documents. Undefined for any other OS (a desktop app): such an event cannot carry the
@@ -311,18 +325,17 @@ function getAppData(
   appPackageName: string,
   version: 'i2' | 'a2'
 ): Record<string, unknown> {
-  const extinfo: Record<number, string | number> = {};
+  const extinfo: string[] = Array.from({ length: EXTINFO_LENGTH }, () => '');
   extinfo[0] = version;
   extinfo[1] = appPackageName;
-  const shortVersion = tags.release?.split('.').at(0);
-  if (shortVersion) extinfo[2] = shortVersion;
-  if (tags.release) extinfo[3] = tags.release;
-  if (tags.os_version) extinfo[4] = tags.os_version;
-  if (tags.device_model_id) extinfo[5] = tags.device_model_id;
-  if (tags.language) extinfo[6] = tags.language;
-  if (tags.screen_width) extinfo[9] = tags.screen_width;
-  if (tags.screen_height) extinfo[10] = tags.screen_height;
-  if (tags.device_pixel_ratio) extinfo[11] = tags.device_pixel_ratio.toString();
+  extinfo[2] = tags.release?.split('.').at(0) ?? '';
+  extinfo[3] = tags.release ?? '';
+  extinfo[4] = tags.os_version ?? '';
+  extinfo[5] = tags.device_model_id ?? '';
+  extinfo[6] = tags.language ?? '';
+  if (tags.screen_width) extinfo[9] = String(tags.screen_width);
+  if (tags.screen_height) extinfo[10] = String(tags.screen_height);
+  if (tags.device_pixel_ratio) extinfo[11] = String(tags.device_pixel_ratio);
 
   // Required on every app event. An advertising id is only readable once the user allowed
   // tracking (ATT on iOS, the ad id setting on Android), so its presence is the answer.

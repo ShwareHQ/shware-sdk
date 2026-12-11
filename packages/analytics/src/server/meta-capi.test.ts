@@ -2,8 +2,10 @@
 /**
  * The contract of the Meta sender is byte-equality with Meta's business SDK: for the same events,
  * `getCapiEvent` produces exactly what `ServerEvent.normalize()` put on the wire — every hash,
- * every key, the sparse extinfo object included. The snapshots were written while both builders
- * ran side by side and matched, before the SDK was dropped, so they hold the SDK's output:
+ * every key, except an app event's extinfo: the SDK's sparse object is now the documented
+ * 16-string array, which Meta requires (meta-capi.ts `EXTINFO_LENGTH`; those snapshots were
+ * rewritten for it). The rest of the snapshots were written while both builders ran side by side
+ * and matched, before the SDK was dropped, so they hold the SDK's output:
  * a field-by-field suite, and the digest of a seeded fuzz over randomized inputs. Known-vector
  * hash tests pin the normalization rules to concrete SHA-256 values besides.
  */
@@ -177,7 +179,7 @@ describe('getCapiEvent === business SDK normalize(), as snapshotted', () => {
     expectSamePayload(event(), { email: prehashed });
   });
 
-  it('an app event carries the same sparse extinfo object', () => {
+  it('an app event carries extinfo as the documented 16-string array', () => {
     const tags = {
       os_name: 'iOS',
       os_version: '19.0',
@@ -196,7 +198,7 @@ describe('getCapiEvent === business SDK normalize(), as snapshotted', () => {
       {},
       'com.example.app'
     );
-    // An OS the version map does not know leaves extinfo without a version, as the SDK does.
+    // An OS the version map does not know gets no app_data, and is sent as `other`.
     expectSamePayload(
       event({ platform: 'windows', tags: { ...tags, os_name: 'Windows' } }),
       {},
@@ -597,8 +599,42 @@ describe('sendEvents transport', () => {
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string);
     expect(body.data[0].action_source).toBe('app');
-    expect(body.data[0].app_data.extinfo).toEqual({ 0: 'i2', 1: 'com.example.app' });
+    expect(body.data[0].app_data.extinfo).toEqual(['i2', 'com.example.app', ...Array(14).fill('')]);
     expect(body.data[1].app_data).toBeUndefined(); // the web event stays app-less
+  });
+
+  it("fills every extinfo index, as strings, in Meta's order", () => {
+    const tags = {
+      os_name: 'Android',
+      os_version: '16',
+      release: '2.5.4',
+      language: 'en-US',
+      device_model_id: 'Pixel 7',
+      device_pixel_ratio: 2.625,
+      screen_width: 411,
+      screen_height: 914,
+    };
+    const capi = getCapiEvent(event({ platform: 'android', tags }), {}, 'com.example.app');
+    const extinfo = capi.app_data?.extinfo as unknown[];
+    expect(extinfo).toEqual([
+      'a2',
+      'com.example.app',
+      '2',
+      '2.5.4',
+      '16',
+      'Pixel 7',
+      'en-US',
+      '',
+      '',
+      '411',
+      '914',
+      '2.625',
+      '',
+      '',
+      '',
+      '',
+    ]);
+    expect(extinfo.every((value) => typeof value === 'string')).toBe(true);
   });
 
   it('routes a test batch with test_event_code and honors an apiVersion override', async () => {
