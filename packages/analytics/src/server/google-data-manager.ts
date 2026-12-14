@@ -1,56 +1,14 @@
-/**
- * Google Ads conversion sender over the Data Manager API (`events:ingest`) — Google's
- * counterpart to Meta's Conversions API, and the mandated successor to the Google Ads API's
- * `UploadClickConversions`, which stopped accepting new adopters on 2026-06-15. Same shape as
- * the other senders here: a pure per-event builder, a `sendEvents` that rejects on failure,
- * credentials in headers and never in a URL or an error.
- *
- * Google's recommended deployment is *hybrid* ("boost your tag with additional data sources"):
- * this upload attaches to the SAME conversion action the gtag tag reports to, matched by
- * `transactionId` — a matched pair collapses into one conversion with the server data winning,
- * an unmatched upload is a recovered conversion. Both channels here are fed from the same
- * `track()` call, so the ids agree by construction. `transactionId` is therefore required in
- * that mode; this sender always sends one (the event id when there is no natural order id).
- *
- * The TrackEvent adapter accepts a short-lived access token. The companion batch client
- * (createGoogleDataManager) manages OAuth for scheduled uploads across different users.
- *
- * https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest
- * https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/upgrade/field-mappings
- * https://support.google.com/google-ads/answer/16542291 (hybrid: "boost your tag with
- * additional data sources" — the transaction-id matching contract this sender relies on)
- */
 import { createHash } from 'node:crypto';
-import { fetch } from '@shware/utils';
-import { IGNORED_EVENTS } from '../third-parties/ignored-events';
-import type { TrackEvent, TrackName, TrackTags, UserProvidedData } from '../track/types';
-import { resolveActionSource } from './action-source';
+import type { TrackTags, UserProvidedData } from '../track/types';
 import { googleClickIds } from './click-ids';
 import { ConversionsApiError } from './conversions-api-error';
-import { type ConversionDestination, conversionDestination } from './setup-conversions';
 
-const ENDPOINT = 'https://datamanager.googleapis.com/v1/events:ingest';
-
-/**
- * Event name → conversion action id, mirroring `LinkedinConversionConfig`: only configured
- * events upload, everything else is skipped silently. In the hybrid setup this is the id of
- * the SAME conversion action the gtag tag reports to. Keys are the names `track` accepts, so with
- * strict event names a typo or undeclared event is a compile error.
- */
-export type GoogleAdsConversionConfig = { readonly [K in TrackName]?: number | string };
-
-export interface GoogleAdsAuth {
-  /** OAuth2 access token with the `datamanager` scope. Short-lived; the caller refreshes it. */
-  accessToken: string;
-  /** The Google Ads account the conversion actions live in. Dashes are tolerated: '123-456-7890'. */
-  operatingAccountId: string;
-  /** The manager account the OAuth user accesses through, when access is delegated. */
-  loginAccountId?: string;
-}
+const MAX_EVENTS_PER_REQUEST = 2000;
+const MAX_USER_IDENTIFIERS = 10;
 
 /**
- * EEA/UK/CH consent, applied request-wide. Google drops EEA conversions without granted
- * `adUserData` from bidding, so a host with consent signals should pass them.
+ * Optional default for a batch or an individual buyer's consent.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/Consent#consentstatus | Consent status}
  */
 export interface GoogleAdsConsent {
   adUserData?: 'CONSENT_GRANTED' | 'CONSENT_DENIED' | 'CONSENT_STATUS_UNSPECIFIED';
@@ -58,31 +16,177 @@ export interface GoogleAdsConsent {
 }
 
 /**
- * The kind of conversion action the events go to, which decides `eventSource`:
- * - `webpage` (default): the action the gtag tag reports to, as in the hybrid deployment this
- *   module is built for. Its `eventSource` is optional and, when set, "must be WEB" — any other
- *   value fails the request, and the request with it. Web events say `WEB`, others say nothing.
- * - `offline`: an action created for uploads (`UPLOAD_CLICKS`), where `eventSource` is required
- *   and any value goes: `WEB`, `APP` or `OTHER` from the event's platform.
- * https://developers.google.com/data-manager/api/devguides/events/google-ads/online/send-events
+ * Server-side OAuth credentials for a grant with the `datamanager` scope.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#authorization-scopes | Required OAuth scope}
+ * @see {@link https://developers.google.com/identity/protocols/oauth2/web-server#offline | Refreshing access tokens}
  */
-export type GoogleAdsActionType = 'webpage' | 'offline';
-
-export interface GoogleAdsConversionsOptions {
-  /** Validates the payload server-side without recording conversions. */
-  validateOnly?: boolean;
-  consent?: GoogleAdsConsent;
-  /** The kind of conversion action `config` points at; `webpage` by default. */
-  actionType?: GoogleAdsActionType;
+export interface GoogleDataManagerCredentials {
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
 }
 
 /**
- * Google's email normalization is Meta's minus one wrinkle: for @gmail.com/@googlemail.com the
- * username's dots and everything from '+' on are removed; for every other domain they are kept.
- * All whitespace goes — "leading, trailing and intermediate".
- * https://developers.google.com/data-manager/api/devguides/concepts/formatting
+ * One web conversion. Supply matching data for this transaction's buyer only.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#event | Event fields}
  */
-export function normalizeEmail(input: string): string {
+export interface GoogleDataManagerEvent {
+  /** Use the same stable ID for the browser event and every retry. */
+  transactionId: string;
+  /** Time of the conversion, as a Date or an ISO 8601 string with a time zone. */
+  eventTimestamp: string | Date;
+  conversionValue: number;
+  currency: string;
+  /**
+   * Tags from the selected session. The SDK resolves the Google click identifiers.
+   * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#adidentifiers | AdIdentifiers}
+   */
+  tags?: TrackTags;
+  /**
+   * Supply raw email addresses and E.164 phone numbers. The SDK normalizes and hashes them.
+   * @see {@link https://developers.google.com/data-manager/api/devguides/concepts/formatting#userdata_format | User data formatting}
+   */
+  userData?: Pick<UserProvidedData, 'email' | 'phone_number'>;
+  /**
+   * This buyer's consent overrides the batch default.
+   * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/Consent | Consent signals}
+   */
+  consent?: GoogleAdsConsent;
+  /**
+   * GA4 uses itemId. The SDK omits the Ads cart if any item lacks a Merchant Center product ID.
+   * @see {@link https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events#add_item | Google Ads cart items}
+   * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#add_cart_data | GA4 cart data}
+   */
+  cartData?: {
+    items: readonly {
+      itemId: string;
+      merchantProductId?: string;
+      quantity: number;
+      unitPrice: number;
+    }[];
+  };
+}
+
+/**
+ * GA4 multi-source event for a web stream. Only GA4 receives these additional fields.
+ * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#event_field_requirements | GA4 event fields}
+ * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#add_event_parameters | Additional event parameters}
+ */
+export interface GA4DataManagerEvent extends GoogleDataManagerEvent {
+  eventName: string;
+  /** GA4 web client ID, independent of the OAuth client ID. */
+  clientId?: string;
+  userId?: string;
+  additionalEventParameters?: readonly { parameterName: string; value: string }[];
+}
+
+/**
+ * One ingestion request with up to 2,000 events.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#request-body | Request fields and limits}
+ */
+interface Batch<T> {
+  events: readonly T[];
+  /** Set to true to validate the request without recording events. Defaults to false. */
+  validateOnly?: boolean;
+  /** Only set a request-wide default when it applies to all users in this batch. */
+  consent?: GoogleAdsConsent;
+}
+
+/**
+ * One Google Ads conversion action. Supply loginAccountId for manager account access.
+ * @see {@link https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events#prepare_destinations | Ads conversion destination}
+ * @see {@link https://developers.google.com/data-manager/api/devguides/concepts/destinations#ads-manager-access | Manager accounts}
+ */
+export interface GoogleAdsBatch extends Batch<GoogleDataManagerEvent> {
+  customerId: string;
+  conversionActionId: string;
+  loginAccountId?: string;
+}
+
+/**
+ * One GA4 property and its web data stream (G-…).
+ * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#prepare_destinations | GA4 property and measurement IDs}
+ */
+export interface GA4Batch extends Batch<GA4DataManagerEvent> {
+  propertyId: string;
+  measurementId: string;
+}
+
+/**
+ * Google returns the receipt and warnings. The SDK tracks submitted and skipped IDs locally.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#response-body | Ingestion response}
+ */
+export interface GoogleDataManagerResult {
+  /** Identifies the request for diagnostics. Attribution is processed separately. */
+  requestId?: string;
+  /** Empty for validation or when no event was sent. */
+  submittedTransactionIds: string[];
+  /** Ads transactions omitted because they had no usable matching identifiers. */
+  skippedTransactionIds: string[];
+  /** @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/FieldWarning | Field warning details} */
+  fieldWarnings: { reason?: string; field?: string; description?: string }[];
+}
+
+// Responses may echo credentials or customer fields. Never include the raw body in errors.
+async function readResponse(response: Response, operation: string) {
+  if (!response.ok) throw new ConversionsApiError('google', response.status, operation);
+  const body: unknown = await response.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new Error(`Invalid Google ${operation} response`);
+  }
+  return body as Record<string, unknown>;
+}
+
+async function refresh({ clientId, clientSecret, refreshToken }: GoogleDataManagerCredentials) {
+  const now = Date.now();
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token',
+    }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const { access_token, expires_in } = await readResponse(response, 'token refresh');
+  if (typeof access_token !== 'string' || !access_token.trim()) {
+    throw new Error('Missing Google access token');
+  }
+  // Use a token with unknown lifetime only for the current request.
+  const lifetime = typeof expires_in === 'number' ? expires_in : 0;
+  return { value: access_token, expiresAt: now + (lifetime - 60) * 1000 };
+}
+
+function adsAccount(id: string) {
+  const accountId = id.replace(/-/g, '');
+  if (!/^\d{10}$/.test(accountId)) throw new TypeError('Invalid Google Ads account ID');
+  return { accountType: 'GOOGLE_ADS', accountId };
+}
+
+function adsDestination({ customerId, conversionActionId, loginAccountId }: GoogleAdsBatch) {
+  if (!/^[1-9]\d*$/.test(conversionActionId)) throw new TypeError('Invalid conversion action ID');
+  return {
+    operatingAccount: adsAccount(customerId),
+    loginAccount: loginAccountId ? adsAccount(loginAccountId) : undefined,
+    productDestinationId: conversionActionId,
+  };
+}
+
+function ga4Destination({ propertyId, measurementId }: GA4Batch) {
+  if (!/^\d+$/.test(propertyId) || !/^G-[A-Z0-9]+$/i.test(measurementId)) {
+    throw new TypeError('Invalid GA4 web destination');
+  }
+  const property = { accountType: 'GOOGLE_ANALYTICS_PROPERTY', accountId: propertyId };
+  return {
+    operatingAccount: property,
+    loginAccount: property,
+    productDestinationId: measurementId,
+  };
+}
+
+// Only Gmail and Googlemail ignore dots and plus suffixes in the local part.
+function normalizeEmail(input: string): string {
   const email = input.replace(/\s+/g, '').toLowerCase();
   const at = email.lastIndexOf('@');
   if (at === -1) return email;
@@ -96,222 +200,184 @@ export function normalizeEmail(input: string): string {
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
-function normalizeCurrency(input: unknown): string {
-  if (typeof input !== 'string') return 'USD';
-  const currency = input.trim().toUpperCase();
-  return /^[A-Z]{3}$/.test(currency) ? currency : 'USD';
-}
-
-/** At most 10 userIdentifiers per event, per the API's hard limit. */
-const MAX_USER_IDENTIFIERS = 10;
-
-/** Hashes are hex strings, declared by `encoding: 'HEX'` on the request. */
-function getUserIdentifiers(data: UserProvidedData): Record<string, string>[] {
-  const identifiers: Record<string, string>[] = [];
-  const emails = Array.isArray(data.email) ? data.email : data.email ? [data.email] : [];
-  for (const email of emails) {
-    const normalized = normalizeEmail(email);
-    if (normalized) identifiers.push({ emailAddress: sha256(normalized) });
-  }
-  const phones = Array.isArray(data.phone_number)
-    ? data.phone_number
-    : data.phone_number
-      ? [data.phone_number]
-      : [];
-  for (const phone of phones) {
-    // Phones are already E.164 by the schema ('+' then digits); hash after a defensive trim.
-    if (phone.trim()) identifiers.push({ phoneNumber: sha256(phone.trim()) });
-  }
-  return identifiers.slice(0, MAX_USER_IDENTIFIERS);
-}
-
-/** One entry of the `events` array. Field names are the REST (camelCase) spellings. */
-export interface DataManagerEvent {
-  destinationReferences: string[];
-  transactionId: string;
-  /** RFC 3339 — `created_at` as stored, unlike the legacy API's bespoke format. */
-  eventTimestamp: string;
-  /** Absent for a non-web event sent to a `webpage` action, which accepts `WEB` only. */
-  eventSource?: 'WEB' | 'APP' | 'OTHER';
-  conversionValue: number;
-  currency: string;
-  adIdentifiers?: { gclid?: string; gbraid?: string; wbraid?: string };
-  userData?: { userIdentifiers: Record<string, string>[] };
-}
-
-/**
- * Builds one Event, or undefined when no conversion action is configured for the event's name.
- * The gclid goes with the gbraid when there are both — "we recommend setting both the GCLID and
- * GBRAID" — and otherwise one click id: gclid, else gbraid, else wbraid (nothing documents a
- * wbraid next to a gclid). https://developers.google.com/google-ads/api/docs/conversions/upload-clicks
- * Unlike
- * the legacy upload, an event with no click id at all is still worth sending when it carries
- * user identifiers — that is the enhanced-conversions match path.
- */
-export function getDataManagerEvent(
-  // oxlint-disable-next-line @typescript-eslint/no-explicit-any
-  event: TrackEvent<any>,
-  config: GoogleAdsConversionConfig,
-  data: UserProvidedData = {},
-  actionType: GoogleAdsActionType = 'webpage'
-): DataManagerEvent | undefined {
-  const action = config[event.name as TrackName];
-  if (!action) return undefined;
-
-  const source = resolveActionSource(event.platform);
-  const dmEvent: DataManagerEvent = {
-    destinationReferences: [String(action)],
-    // The hybrid-mode match key against the gtag tag's transaction_id: same track() call feeds
-    // both channels, so they agree by construction for purchase-shaped events. The event id
-    // covers conversions with no natural order id — but the gtag tracker only sends a
-    // transaction_id when the properties carry one, so on a HYBRID action a non-purchase event
-    // reported by both channels never matches and counts twice. Attach such events to a
-    // standalone (API-only) conversion action instead.
-    transactionId:
-      typeof event.properties?.transaction_id === 'string'
-        ? event.properties.transaction_id
-        : event.id,
-    eventTimestamp: new Date(event.created_at).toISOString(),
-    eventSource:
-      source === 'web'
-        ? 'WEB'
-        : actionType === 'webpage'
-          ? undefined
-          : source === 'app'
-            ? 'APP'
-            : 'OTHER',
-    // Both mandatory, like the LinkedIn sender's defaults: 0 USD is Google's own convention
-    // for value-less goals. The API has no partial-failure mode, so a malformed currency would
-    // cost the whole batch — anything that isn't a 3-letter code falls back instead.
-    conversionValue: typeof event.properties?.value === 'number' ? event.properties.value : 0,
-    currency: normalizeCurrency(event.properties?.currency),
-  };
-
-  const match = googleMatchData(event.tags, data);
-  if (!match.adIdentifiers && !match.userData) return undefined;
-  return { ...dmEvent, ...match };
-}
-
-/** Both TrackEvent forwarding and scheduled uploads use the same matching rules. */
-export function googleMatchData(tags: TrackTags, data: UserProvidedData) {
-  const match: Pick<DataManagerEvent, 'adIdentifiers' | 'userData'> = {};
+function googleMatchData(tags: TrackTags, data: UserProvidedData) {
   const { gclid, gbraid, wbraid } = googleClickIds({
     ...tags,
     gclid: tags.gclid?.trim(),
     gbraid: tags.gbraid?.trim(),
     wbraid: tags.wbraid?.trim(),
   });
-  if (gclid) match.adIdentifiers = gbraid ? { gclid, gbraid } : { gclid };
-  else if (gbraid) match.adIdentifiers = { gbraid };
-  else if (wbraid) match.adIdentifiers = { wbraid };
-
-  const userIdentifiers = getUserIdentifiers(data);
-  if (userIdentifiers.length) match.userData = { userIdentifiers };
-  return match;
+  // GCLID can accompany GBRAID. Only fall back to WBRAID when neither is present.
+  const adIdentifiers = gclid || gbraid ? { gclid, gbraid } : wbraid ? { wbraid } : undefined;
+  const userIdentifiers: ({ emailAddress: string } | { phoneNumber: string })[] = [];
+  for (const email of [data.email].flat()) {
+    const normalized = email && normalizeEmail(email);
+    if (normalized) userIdentifiers.push({ emailAddress: sha256(normalized) });
+  }
+  for (const phone of [data.phone_number].flat()) {
+    const normalized = phone?.trim();
+    if (normalized) userIdentifiers.push({ phoneNumber: sha256(normalized) });
+  }
+  return {
+    adIdentifiers,
+    userData: userIdentifiers.length
+      ? { userIdentifiers: userIdentifiers.slice(0, MAX_USER_IDENTIFIERS) }
+      : undefined,
+  };
 }
 
-export interface DataManagerResponse {
-  requestId?: string;
+function webEvent(event: GoogleDataManagerEvent, target: 'ads' | 'ga4') {
+  const { transactionId, eventTimestamp, conversionValue, cartData, consent } = event;
+  const currency = event.currency.trim().toUpperCase();
+  if (!transactionId.trim() || !Number.isFinite(conversionValue) || !/^[A-Z]{3}$/.test(currency)) {
+    throw new TypeError('Invalid Google conversion ID, value or currency');
+  }
+  if (
+    cartData &&
+    (!cartData.items.length ||
+      cartData.items.some(
+        (item) =>
+          !item.itemId.trim() ||
+          !Number.isSafeInteger(item.quantity) ||
+          item.quantity < 1 ||
+          !Number.isFinite(item.unitPrice)
+      ))
+  ) {
+    throw new TypeError('Invalid Google cart item');
+  }
+  // Sending a partial cart misstates the order. Never guess a Merchant Center ID.
+  const includeCart =
+    cartData &&
+    (target === 'ga4' || cartData.items.every((item) => item.merchantProductId?.trim()));
+  // Allow-list fields so the same input can safely go to both destinations.
+  return {
+    transactionId,
+    eventTimestamp: new Date(eventTimestamp).toISOString(),
+    eventSource: 'WEB',
+    conversionValue,
+    currency,
+    cartData: includeCart
+      ? {
+          items: cartData.items.map(({ itemId, quantity, unitPrice, merchantProductId }) => ({
+            itemId,
+            quantity,
+            unitPrice,
+            merchantProductId: target === 'ads' ? merchantProductId : undefined,
+          })),
+        }
+      : undefined,
+    consent,
+    ...googleMatchData(event.tags ?? {}, event.userData ?? {}),
+  };
 }
 
-/** The API takes at most 2000 events per request. */
-export const MAX_EVENTS_PER_REQUEST = 2000;
-
-export function googleAdsAccount(id: string) {
-  return { accountType: 'GOOGLE_ADS', accountId: id.replace(/-/g, '') };
-}
-
-export function postDataManagerEvents(
-  accessToken: string,
-  body: string,
-  options: { retries: number; signal?: AbortSignal }
-) {
-  return fetch(ENDPOINT, {
-    method: 'POST',
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-    },
-    body,
-  });
+function ga4Event(event: GA4DataManagerEvent) {
+  const { eventName, clientId, userId, additionalEventParameters } = event;
+  if (!eventName.trim()) throw new TypeError('Missing GA4 event name');
+  return { ...webEvent(event, 'ga4'), eventName, clientId, userId, additionalEventParameters };
 }
 
 /**
- * Uploads the configured conversions from a batch of events. An unusable event is skipped; a
- * failed request rejects (a `ConversionsApiError`, or the fetch error), as with every sender here,
- * and sends no further ones. The
- * Data Manager API has no partial-failure mode — a rejected request costs the whole batch, so
- * the builder is strict about only emitting events the API can accept. A batch beyond the
- * 2000-event request cap goes out as sequential requests; the first response is returned.
+ * Server-only OAuth client. Each call represents at most one receipt so callers can lease,
+ * acknowledge and retry batches independently.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest | Data Manager events.ingest}
  */
-export async function sendEvents(
-  auth: GoogleAdsAuth,
-  config: GoogleAdsConversionConfig,
-  // oxlint-disable-next-line @typescript-eslint/no-explicit-any
-  events: TrackEvent<any>[],
-  data: UserProvidedData = {},
-  options: GoogleAdsConversionsOptions = {}
-): Promise<DataManagerResponse | undefined> {
-  const dmEvents = events
-    .filter((event) => !IGNORED_EVENTS.includes(event.name))
-    .map((event) => getDataManagerEvent(event, config, data, options.actionType))
-    .filter((dmEvent): dmEvent is DataManagerEvent => dmEvent !== undefined);
-  if (dmEvents.length === 0) return undefined;
+export function createGoogleDataManager(credentials: GoogleDataManagerCredentials) {
+  const { clientId, clientSecret, refreshToken } = credentials;
+  if (!clientId || !clientSecret || !refreshToken) {
+    throw new TypeError('Missing Google OAuth credentials');
+  }
 
-  const operatingAccount = googleAdsAccount(auth.operatingAccountId);
-  // One destination per conversion action present in the batch; each event points at its own
-  // through destinationReferences, so mixed-action batches go out as one request.
-  const loginAccount = auth.loginAccountId ? googleAdsAccount(auth.loginAccountId) : undefined;
-  const actions = Array.from(new Set(dmEvents.flatMap((dmEvent) => dmEvent.destinationReferences)));
-  const destinations = actions.map((action) => {
-    const destination: Record<string, unknown> = {
-      reference: action,
-      operatingAccount,
-      productDestinationId: action,
-    };
-    if (loginAccount) destination.loginAccount = loginAccount;
-    return destination;
-  });
+  let cached: Awaited<ReturnType<typeof refresh>> | undefined;
+  let pending: ReturnType<typeof refresh> | undefined;
 
-  let firstResponse: DataManagerResponse | undefined;
-  for (let offset = 0; offset < dmEvents.length; offset += MAX_EVENTS_PER_REQUEST) {
-    const chunk = dmEvents.slice(offset, offset + MAX_EVENTS_PER_REQUEST);
-    const body: Record<string, unknown> = {
-      destinations,
-      events: chunk,
-      validateOnly: options.validateOnly ?? false,
-    };
-    if (chunk.some((dmEvent) => dmEvent.userData)) {
-      body.encoding = 'HEX';
+  async function token() {
+    if (cached && cached.expiresAt > Date.now()) return cached;
+    // Share an in-flight refresh across destinations, scoped to this client alone.
+    pending ??= refresh({ clientId, clientSecret, refreshToken })
+      .then((result) => {
+        cached = result;
+        return result;
+      })
+      .finally(() => {
+        pending = undefined;
+      });
+    return pending;
+  }
+
+  async function send<T extends GoogleDataManagerEvent>(
+    batch: Batch<T>,
+    destination: ReturnType<typeof adsDestination | typeof ga4Destination>,
+    build: (event: T) => ReturnType<typeof webEvent> | undefined
+  ): Promise<GoogleDataManagerResult> {
+    if (batch.events.length > MAX_EVENTS_PER_REQUEST) {
+      throw new RangeError('Send at most 2000 events per Google Data Manager batch');
     }
-    if (options.consent) {
-      body.consent = options.consent;
+    const skippedTransactionIds: string[] = [];
+    const events = [];
+    for (const input of batch.events) {
+      const event = build(input);
+      if (event) events.push(event);
+      else skippedTransactionIds.push(input.transactionId);
     }
+    if (!events.length)
+      return { submittedTransactionIds: [], skippedTransactionIds, fieldWarnings: [] };
 
-    const response = await postDataManagerEvents(auth.accessToken, JSON.stringify(body), {
-      retries: 3,
+    const validateOnly = batch.validateOnly ?? false;
+    const body = JSON.stringify({
+      destinations: [destination],
+      events,
+      encoding: 'HEX',
+      consent: batch.consent,
+      validateOnly,
     });
-    // The first failed request ends the batch: sending it again sends every request again, and
-    // the platform deduplicates the ones that had gone through.
-    if (!response.ok) {
-      throw new ConversionsApiError('google', response.status, await response.text());
+    async function upload() {
+      const current = await token();
+      const response = await fetch('https://datamanager.googleapis.com/v1/events:ingest', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${current.value}`,
+        },
+        body,
+        signal: AbortSignal.timeout(25_000),
+      });
+      // Another concurrent request may already have replaced this token.
+      if (response.status === 401 && cached === current) cached = undefined;
+      return response;
     }
-    firstResponse ??= (await response.json()) as DataManagerResponse;
+    let response = await upload();
+    if (response.status === 401) response = await upload();
+    const { requestId, fieldWarnings } = await readResponse(response, 'events.ingest');
+    if (!validateOnly && (typeof requestId !== 'string' || !requestId.trim())) {
+      throw new Error('Missing Google Data Manager receipt');
+    }
+    return {
+      requestId: typeof requestId === 'string' ? requestId : undefined,
+      submittedTransactionIds: validateOnly ? [] : events.map((event) => event.transactionId),
+      skippedTransactionIds,
+      fieldWarnings: Array.isArray(fieldWarnings) ? fieldWarnings : [],
+    };
   }
-  return firstResponse;
-}
 
-/** Google Ads through the Data Manager API: the events in `conversions`, each as its action. */
-export function googleAdsConversions(
-  options: GoogleAdsConversionsOptions & {
-    auth: GoogleAdsAuth;
-    conversions: GoogleAdsConversionConfig;
-  }
-): ConversionDestination {
-  return conversionDestination(
-    (name) => options.conversions[name as TrackName] !== undefined,
-    (events, data) => sendEvents(options.auth, options.conversions, events, data, options)
-  );
+  return {
+    /**
+     * Upload a batch of offline conversions to Google Ads.
+     * @see {@link https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events | Send Google Ads events}
+     */
+    async sendGoogleAdsEvents(batch: GoogleAdsBatch) {
+      return send(batch, adsDestination(batch), (input) => {
+        const event = webEvent(input, 'ads');
+        return event.adIdentifiers || event.userData ? event : undefined;
+      });
+    },
+    /**
+     * Upload multi-source events to a GA4 web stream.
+     * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events | Send GA4 events}
+     */
+    async sendGA4Events(batch: GA4Batch) {
+      return send(batch, ga4Destination(batch), ga4Event);
+    },
+  };
 }

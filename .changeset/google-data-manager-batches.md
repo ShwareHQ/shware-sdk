@@ -1,5 +1,7 @@
 ---
-'@shware/analytics': minor
+'@shware/analytics': major
 ---
 
-Add `createGoogleDataManager` to `@shware/analytics/server` for independent Google Ads and GA4 web event batches. The client manages OAuth refresh, hashes identifiers per buyer, and returns submission receipts, skipped transaction IDs and field warnings.
+Replace the Google Ads TrackEvent adapter in `@shware/analytics/server` with `createGoogleDataManager({ clientId, clientSecret, refreshToken })`. Remove `googleAdsConversions` from `setupConversions` and call `gdm.sendGoogleAdsEvents` or `gdm.sendGA4Events` with web events. Each call targets one destination and accepts up to 2,000 events. Pass raw identifiers per event for normalization and hashing.
+
+The standalone `sendGoogleAdsEvents`, `getDataManagerEvent`, `normalizeEmail` and adapter-specific types are removed. The client refreshes OAuth tokens and returns a receipt, submitted and skipped transaction IDs, and field warnings.

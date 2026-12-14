@@ -48,7 +48,8 @@ isolate serves.
 
 Server-side conversions go the other way: store the client's events, then hand them to
 `@shware/analytics/server`, which takes a `TrackEvent` and forwards it to the Meta, Reddit, OpenAI,
-LinkedIn, Google Ads and Microsoft Advertising conversions APIs.
+LinkedIn and Microsoft Advertising conversions APIs. For Google Ads and GA4, use
+[`createGoogleDataManager`](#google-data-manager-batches-creategoogledatamanager) separately.
 
 ## Setup
 
@@ -435,9 +436,8 @@ ctx.waitUntil(
   `visitor_id`, `session_id`, `platform` (which decides website or app) and `environment`, and the
   user's identity as `data`. `track.store` stores the event — in the events table, so the
   server's conversions count wherever the client's do — and says whether it was new: only a new
-  one is sent, so a webhook delivered again is not reported twice. That matters: the platforms
-  document deduplicating a server event against a browser one, and only Microsoft (on `eventId`)
-  and Google Ads (on `transaction_id`) a server event sent twice. `resolveUser` answering
+  one is sent, so a webhook delivered again is not reported twice. The host's store also guards
+  against duplicates on platforms that only deduplicate browser and server pairs. `resolveUser` answering
   `undefined` skips the event; a user with no session at all (their browser blocked the analytics
   requests) can instead be answered with empty `tags`, ids of the host's own and `data` from the
   account, since the platforms also match on a hashed email.
@@ -453,6 +453,12 @@ List events the server reports itself in `setupAnalytics({ excludeFromIntegratio
 browser does not send them too.
 
 ### Google Data Manager batches (`createGoogleDataManager`)
+
+To migrate from `googleAdsConversions`, remove the destination from `setupConversions` and call
+`gdm.sendGoogleAdsEvents` directly. Replace the standalone `sendGoogleAdsEvents` and
+`getDataManagerEvent` with the same method. Supply raw identifiers per event and let the client
+normalize them. Each call targets one conversion action or one GA4 stream. The client handles web
+events only.
 
 For a server job that reads purchases from a ledger, put each buyer's matching data on their own
 event. Create one client per OAuth grant and reuse it across calls. The client shares an in-flight
