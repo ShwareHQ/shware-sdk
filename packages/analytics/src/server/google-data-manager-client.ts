@@ -8,24 +8,49 @@ import {
   postDataManagerEvents,
 } from './google-data-manager';
 
+/**
+ * Server-side OAuth credentials for a grant with the `datamanager` scope.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#authorization-scopes | Required OAuth scope}
+ * @see {@link https://developers.google.com/identity/protocols/oauth2/web-server#offline | Refreshing access tokens}
+ */
 export interface GoogleDataManagerCredentials {
   clientId: string;
   clientSecret: string;
-  /** OAuth refresh token with the datamanager scope. */
   refreshToken: string;
 }
 
-/** One web conversion. Supply raw matching data for this transaction only. */
+/**
+ * One web conversion. Supply matching data for this transaction's buyer only.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#event | Event fields}
+ */
 export interface GoogleDataManagerEvent {
+  /** Use the same stable ID for the browser event and every retry. */
   transactionId: string;
+  /** Time of the conversion, as a Date or an ISO 8601 string with a time zone. */
   eventTimestamp: string | Date;
   conversionValue: number;
   currency: string;
+  /**
+   * Tags from the selected session. The SDK resolves the Google click identifiers.
+   * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#adidentifiers | AdIdentifiers}
+   */
   tags?: TrackTags;
+  /**
+   * Supply raw email addresses and E.164 phone numbers. The SDK normalizes and hashes them.
+   * @see {@link https://developers.google.com/data-manager/api/devguides/concepts/formatting#userdata_format | User data formatting}
+   */
   userData?: Pick<UserProvidedData, 'email' | 'phone_number'>;
+  /**
+   * This buyer's consent overrides the batch default.
+   * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/Consent | Consent signals}
+   */
   consent?: GoogleAdsConsent;
+  /**
+   * GA4 uses itemId. The SDK omits the Ads cart if any item lacks a Merchant Center product ID.
+   * @see {@link https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events#add_item | Google Ads cart items}
+   * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#add_cart_data | GA4 cart data}
+   */
   cartData?: {
-    /** GA4 uses itemId. Ads cart reporting additionally needs a Merchant Center product ID on every item. */
     items: readonly {
       itemId: string;
       merchantProductId?: string;
@@ -35,7 +60,12 @@ export interface GoogleDataManagerEvent {
   };
 }
 
-export interface Ga4DataManagerEvent extends GoogleDataManagerEvent {
+/**
+ * GA4 multi-source event for a web stream. Only GA4 receives these additional fields.
+ * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#event_field_requirements | GA4 event fields}
+ * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#add_event_parameters | Additional event parameters}
+ */
+export interface GA4DataManagerEvent extends GoogleDataManagerEvent {
   eventName: string;
   /** GA4 web client ID, independent of the OAuth client ID. */
   clientId?: string;
@@ -43,29 +73,50 @@ export interface Ga4DataManagerEvent extends GoogleDataManagerEvent {
   additionalEventParameters?: readonly { parameterName: string; value: string }[];
 }
 
+/**
+ * One ingestion request with up to 2,000 events.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#request-body | Request fields and limits}
+ */
 interface Batch<T> {
   events: readonly T[];
+  /** Set to true to validate the request without recording events. Defaults to false. */
   validateOnly?: boolean;
   /** Only set a request-wide default when it applies to all users in this batch. */
   consent?: GoogleAdsConsent;
 }
 
+/**
+ * One Google Ads conversion action. Supply loginAccountId for manager account access.
+ * @see {@link https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events#prepare_destinations | Ads conversion destination}
+ * @see {@link https://developers.google.com/data-manager/api/devguides/concepts/destinations#ads-manager-access | Manager accounts}
+ */
 export interface GoogleAdsBatch extends Batch<GoogleDataManagerEvent> {
   customerId: string;
   conversionActionId: string;
   loginAccountId?: string;
 }
 
-export interface Ga4Batch extends Batch<Ga4DataManagerEvent> {
+/**
+ * One GA4 property and its web data stream (G-…).
+ * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#prepare_destinations | GA4 property and measurement IDs}
+ */
+export interface GA4Batch extends Batch<GA4DataManagerEvent> {
   propertyId: string;
   measurementId: string;
 }
 
+/**
+ * Google returns the receipt and warnings. The SDK tracks submitted and skipped IDs locally.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#response-body | Ingestion response}
+ */
 export interface GoogleDataManagerResult {
-  /** Only a live request with a receipt can be marked as submitted. */
+  /** Identifies the request for diagnostics. Attribution is processed separately. */
   requestId?: string;
+  /** Empty for validation or when no event was sent. */
   submittedTransactionIds: string[];
+  /** Ads transactions omitted because they had no usable matching identifiers. */
   skippedTransactionIds: string[];
+  /** @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/FieldWarning | Field warning details} */
   fieldWarnings: { reason?: string; field?: string; description?: string }[];
 }
 
@@ -115,7 +166,7 @@ function adsDestination({ customerId, conversionActionId, loginAccountId }: Goog
   };
 }
 
-function ga4Destination({ propertyId, measurementId }: Ga4Batch) {
+function ga4Destination({ propertyId, measurementId }: GA4Batch) {
   if (!/^\d+$/.test(propertyId) || !/^G-[A-Z0-9]+$/i.test(measurementId)) {
     throw new TypeError('Invalid GA4 web destination');
   }
@@ -172,7 +223,7 @@ function webEvent(event: GoogleDataManagerEvent, target: 'ads' | 'ga4') {
   };
 }
 
-function ga4Event(event: Ga4DataManagerEvent) {
+function ga4Event(event: GA4DataManagerEvent) {
   const { eventName, clientId, userId, additionalEventParameters } = event;
   if (!eventName.trim()) throw new TypeError('Missing GA4 event name');
   return { ...webEvent(event, 'ga4'), eventName, clientId, userId, additionalEventParameters };
@@ -180,7 +231,8 @@ function ga4Event(event: Ga4DataManagerEvent) {
 
 /**
  * Server-only OAuth client. Each call represents at most one receipt so callers can lease,
- * acknowledge and retry batches independently. https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest
+ * acknowledge and retry batches independently.
+ * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest | Data Manager events.ingest}
  */
 export function createGoogleDataManager(credentials: GoogleDataManagerCredentials) {
   const { clientId, clientSecret, refreshToken } = credentials;
@@ -256,13 +308,21 @@ export function createGoogleDataManager(credentials: GoogleDataManagerCredential
   }
 
   return {
+    /**
+     * Upload a batch of offline conversions to Google Ads.
+     * @see {@link https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events | Send Google Ads events}
+     */
     async sendGoogleAdsEvents(batch: GoogleAdsBatch) {
       return send(batch, adsDestination(batch), (input) => {
         const event = webEvent(input, 'ads');
         return event.adIdentifiers || event.userData ? event : undefined;
       });
     },
-    async sendGa4Events(batch: Ga4Batch) {
+    /**
+     * Upload multi-source events to a GA4 web stream.
+     * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events | Send GA4 events}
+     */
+    async sendGA4Events(batch: GA4Batch) {
       return send(batch, ga4Destination(batch), ga4Event);
     },
   };

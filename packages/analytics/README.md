@@ -480,7 +480,7 @@ const events = orders.map((order) => ({
 
 const [ads, ga4] = await Promise.allSettled([
   gdm.sendGoogleAdsEvents({ customerId, conversionActionId, events, validateOnly: true }),
-  gdm.sendGa4Events({ propertyId, measurementId, events, validateOnly: true }),
+  gdm.sendGA4Events({ propertyId, measurementId, events, validateOnly: true }),
 ]);
 ```
 

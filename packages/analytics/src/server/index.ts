@@ -26,9 +26,9 @@ export {
   createGoogleDataManager,
   type GoogleDataManagerCredentials,
   type GoogleDataManagerEvent,
-  type Ga4DataManagerEvent,
+  type GA4DataManagerEvent,
   type GoogleAdsBatch,
-  type Ga4Batch,
+  type GA4Batch,
   type GoogleDataManagerResult,
 } from './google-data-manager-client';
 

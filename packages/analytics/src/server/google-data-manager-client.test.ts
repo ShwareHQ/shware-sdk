@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type Ga4DataManagerEvent, createGoogleDataManager } from './index';
+import { type GA4DataManagerEvent, createGoogleDataManager } from './index';
 
 const credentials = {
   clientId: 'oauth-client',
@@ -9,7 +9,7 @@ const credentials = {
 };
 const ads = { customerId: '123-456-7890', conversionActionId: '123' };
 const ga4 = { propertyId: '123456', measurementId: 'G-ABC123' };
-const purchase: Ga4DataManagerEvent = {
+const purchase: GA4DataManagerEvent = {
   transactionId: 'first',
   eventTimestamp: '2026-09-01T08:00:00+08:00',
   conversionValue: 25,
@@ -120,7 +120,7 @@ describe('createGoogleDataManager', () => {
     fetchMock
       .mockResolvedValueOnce(token())
       .mockResolvedValueOnce(Response.json({ fieldWarnings: [{ field: 'events[0]' }] }));
-    const result = await gdm.sendGa4Events({ ...ga4, events: [purchase], validateOnly: true });
+    const result = await gdm.sendGA4Events({ ...ga4, events: [purchase], validateOnly: true });
     expect(result.submittedTransactionIds).toEqual([]);
     expect(result.fieldWarnings).toHaveLength(1);
     const property = { accountType: 'GOOGLE_ANALYTICS_PROPERTY', accountId: ga4.propertyId };
@@ -155,7 +155,7 @@ describe('createGoogleDataManager', () => {
     });
     expect(result.skippedTransactionIds).toEqual(['first']);
     expect(result.submittedTransactionIds).toEqual([]);
-    await gdm.sendGa4Events({ ...ga4, events: [] });
+    await gdm.sendGA4Events({ ...ga4, events: [] });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -164,7 +164,7 @@ describe('createGoogleDataManager', () => {
     const gdm = createGoogleDataManager(credentials);
     const batch = { ...ga4, events: [purchase] };
     await Promise.all([
-      gdm.sendGa4Events(batch),
+      gdm.sendGA4Events(batch),
       gdm.sendGoogleAdsEvents({
         ...ads,
         events: [{ ...purchase, tags: { _gcl_aw: 'GCL.1770000000.abc' } }],
@@ -183,12 +183,12 @@ describe('createGoogleDataManager', () => {
     expect(ad.destinations[0]).not.toHaveProperty('loginAccount');
     expect(ad.consent).toEqual({ adUserData: 'CONSENT_GRANTED' });
     expect(ad.events[0].adIdentifiers).toEqual({ gclid: 'abc' });
-    await gdm.sendGa4Events(batch);
+    await gdm.sendGA4Events(batch);
     expect(refreshes()).toHaveLength(1);
     vi.setSystemTime(Date.now() + 3550_000);
-    await gdm.sendGa4Events(batch);
+    await gdm.sendGA4Events(batch);
     expect(refreshes()).toHaveLength(2);
-    await createGoogleDataManager({ ...credentials, refreshToken: 'other' }).sendGa4Events(batch);
+    await createGoogleDataManager({ ...credentials, refreshToken: 'other' }).sendGA4Events(batch);
     expect(refreshes()).toHaveLength(3);
   });
 
@@ -198,7 +198,7 @@ describe('createGoogleDataManager', () => {
       .mockResolvedValueOnce(new Response(null, { status: 401 }))
       .mockResolvedValueOnce(token('new'));
     const gdm = createGoogleDataManager(credentials);
-    await gdm.sendGa4Events({ ...ga4, events: [purchase] });
+    await gdm.sendGA4Events({ ...ga4, events: [purchase] });
     expect(refreshes()).toHaveLength(2);
     expect(uploads()[0]).toEqual(uploads()[1]);
     expect(fetchMock.mock.calls[3]?.[1]?.headers).toMatchObject({ Authorization: 'Bearer new' });
@@ -212,9 +212,9 @@ describe('createGoogleDataManager', () => {
       .mockResolvedValueOnce(new Response(null, { status: 401 }))
       .mockResolvedValueOnce(token())
       .mockResolvedValueOnce(new Response(null, { status: 401 }));
-    await expect(gdm.sendGa4Events(batch)).rejects.toMatchObject({ status: 401 });
+    await expect(gdm.sendGA4Events(batch)).rejects.toMatchObject({ status: 401 });
     expect(uploads()).toHaveLength(2);
-    await gdm.sendGa4Events(batch);
+    await gdm.sendGA4Events(batch);
     expect(refreshes()).toHaveLength(3);
   });
 
@@ -222,8 +222,8 @@ describe('createGoogleDataManager', () => {
     const gdm = createGoogleDataManager(credentials);
     fetchMock.mockResolvedValueOnce(new Response('secret', { status: 400 }));
     const batch = { ...ga4, events: [purchase] };
-    await expect(gdm.sendGa4Events(batch)).rejects.toThrow(/token refresh$/);
-    await expect(gdm.sendGa4Events(batch)).resolves.toMatchObject({ requestId: 'receipt' });
+    await expect(gdm.sendGA4Events(batch)).rejects.toThrow(/token refresh$/);
+    await expect(gdm.sendGA4Events(batch)).resolves.toMatchObject({ requestId: 'receipt' });
   });
 
   it('surfaces an Ads failure without leaking user data or blocking GA4 and rejects a missing live receipt', async () => {
@@ -235,11 +235,11 @@ describe('createGoogleDataManager', () => {
       gdm.sendGoogleAdsEvents({ ...ads, events: [{ ...purchase, tags: { wbraid: 'W' } }] })
     ).rejects.toThrow(/events.ingest$/);
     const batch = { ...ga4, events: [purchase] };
-    await expect(gdm.sendGa4Events(batch)).resolves.toMatchObject({
+    await expect(gdm.sendGA4Events(batch)).resolves.toMatchObject({
       submittedTransactionIds: ['first'],
     });
     fetchMock.mockResolvedValueOnce(Response.json({}));
-    await expect(gdm.sendGa4Events(batch)).rejects.toThrow(/receipt/);
+    await expect(gdm.sendGA4Events(batch)).rejects.toThrow(/receipt/);
   });
 
   it('rejects invalid destinations, values and oversized batches before OAuth', async () => {
@@ -248,10 +248,10 @@ describe('createGoogleDataManager', () => {
       gdm.sendGoogleAdsEvents({ ...ads, customerId: 'bad', events: [purchase] })
     ).rejects.toThrow(/account ID/);
     await expect(
-      gdm.sendGa4Events({ ...ga4, events: [{ ...purchase, conversionValue: Number.NaN }] })
+      gdm.sendGA4Events({ ...ga4, events: [{ ...purchase, conversionValue: Number.NaN }] })
     ).rejects.toThrow(/value/);
     await expect(
-      gdm.sendGa4Events({ ...ga4, events: Array.from({ length: 2001 }, () => purchase) })
+      gdm.sendGA4Events({ ...ga4, events: Array.from({ length: 2001 }, () => purchase) })
     ).rejects.toThrow(/2000/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
