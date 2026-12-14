@@ -10,17 +10,16 @@ export { sendEvents as sendRedditEvents, redditConversions } from './reddit-conv
 export { sendEvents as sendLinkedinEvents, linkedinConversions } from './linkedin-conversions-api';
 export { sendEvents as sendOpenAIEvents, openaiConversions } from './openai-conversions-api';
 export {
-  sendEvents as sendGoogleAdsEvents,
-  googleAdsConversions,
-  getDataManagerEvent,
-  normalizeEmail,
-  type DataManagerEvent,
-  type DataManagerResponse,
-  type GoogleAdsActionType,
-  type GoogleAdsAuth,
+  createGoogleDataManager,
+  type GoogleDataManager,
+  type GoogleDataManagerCredentials,
+  type GoogleDataManagerEvent,
+  type GA4DataManagerEvent,
+  type GoogleAdsBatch,
   type GoogleAdsConsent,
-  type GoogleAdsConversionConfig,
-  type GoogleAdsConversionsOptions,
+  type GA4Batch,
+  type GoogleDataManagerResult,
+  type GoogleDataManagerSkippedEvent,
 } from './google-data-manager';
 
 export {

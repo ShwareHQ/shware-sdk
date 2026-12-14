@@ -48,7 +48,8 @@ isolate serves.
 
 Server-side conversions go the other way: store the client's events, then hand them to
 `@shware/analytics/server`, which takes a `TrackEvent` and forwards it to the Meta, Reddit, OpenAI,
-LinkedIn, Google Ads and Microsoft Advertising conversions APIs.
+LinkedIn and Microsoft Advertising conversions APIs. For Google Ads and GA4, use
+[`createGoogleDataManager`](#google-data-manager-batches-creategoogledatamanager) separately.
 
 ## Setup
 
@@ -435,9 +436,8 @@ ctx.waitUntil(
   `visitor_id`, `session_id`, `platform` (which decides website or app) and `environment`, and the
   user's identity as `data`. `track.store` stores the event — in the events table, so the
   server's conversions count wherever the client's do — and says whether it was new: only a new
-  one is sent, so a webhook delivered again is not reported twice. That matters: the platforms
-  document deduplicating a server event against a browser one, and only Microsoft (on `eventId`)
-  and Google Ads (on `transaction_id`) a server event sent twice. `resolveUser` answering
+  one is sent, so a webhook delivered again is not reported twice. The host's store also guards
+  against duplicates on platforms that only deduplicate browser and server pairs. `resolveUser` answering
   `undefined` skips the event; a user with no session at all (their browser blocked the analytics
   requests) can instead be answered with empty `tags`, ids of the host's own and `data` from the
   account, since the platforms also match on a hashed email.
@@ -451,6 +451,79 @@ for a network failure; neither carries a token), for a caller using them directl
 
 List events the server reports itself in `setupAnalytics({ excludeFromIntegrations })` so the
 browser does not send them too.
+
+### Google Data Manager batches (`createGoogleDataManager`)
+
+To migrate from `googleAdsConversions`, remove the destination from `setupConversions` and call
+`gdm.sendGoogleAdsEvents` directly. Replace the standalone `sendGoogleAdsEvents` and
+`getDataManagerEvent` with the same method. Supply raw identifiers per event and let the client
+normalize them. Each call targets one conversion action or one GA4 stream. The client handles web
+events only.
+
+For a server job that reads purchases from a ledger, put each buyer's matching data on their own
+event. Create one client per OAuth grant and reuse it across calls. The client shares an in-flight
+refresh and caches the short-lived access token in memory. Keep the credentials on the server.
+The Google account needs the `datamanager` scope and access to each destination you use. Check
+[GA4 multi-source event availability](https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events)
+for the property before rollout.
+
+```ts
+import { createGoogleDataManager } from '@shware/analytics/server';
+
+const gdm = createGoogleDataManager({ clientId, clientSecret, refreshToken });
+
+const events = orders.map((order) => ({
+  eventName: 'purchase',
+  transactionId: order.id, // the same ID the browser reports
+  eventTimestamp: order.paidAt, // Date or ISO 8601 string with time zone
+  conversionValue: order.total,
+  currency: order.currency,
+  userId: order.userId,
+  tags: order.clickTags, // e.g. { gclid: '...' } from the selected session
+  userData: { email: order.email }, // raw, normalized and hashed by the SDK
+  consent: order.consent,
+}));
+
+const [ads, ga4] = await Promise.allSettled([
+  gdm.sendGoogleAdsEvents({ customerId, conversionActionId, events, validateOnly: true }),
+  gdm.sendGA4Events({ propertyId, measurementId, events, validateOnly: true }),
+]);
+```
+
+- Use an [Ads UPLOAD_CLICKS action](https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events#prepare_destinations)
+  (Website — Import from clicks) for these web conversions. Pass `loginAccountId` for manager
+  access. Ads skips events without a Google click ID or matching user data.
+- [GA4 web events](https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#identifier_requirements)
+  need a `clientId`, `userId`, `gclid` or matching `userData`. The SDK sends `gbraid` and `wbraid`
+  only to Ads. For GA4 timestamps up to two minutes ahead, the SDK sends the batch start time
+  and leaves the source event unchanged. This tolerance applies only to GA4. To join an event
+  collected by gtag.js, send the matching data
+  [within 48 hours of the original client event](https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#event_field_requirements).
+- Use a Date or a timestamp with an explicit time zone. Negative conversion values and invalid
+  dates reject the batch locally with a zero-based input index. The SDK trims transaction IDs
+  before sending them and reporting results.
+- Optional `cartData.items` take `itemId`, `quantity` and `unitPrice`. For
+  [Ads cart reporting](https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events),
+  also supply the actual Merchant Center `merchantProductId` on every item. Otherwise the SDK
+  omits the whole cart from Ads and still sends the conversion value. GA4 retains the items.
+  The optional Merchant Center account ID (`merchantId`) is omitted.
+- Consent is optional and has no default. A per-event signal takes precedence over batch consent.
+  Provide only signals that apply to the users in the request.
+- Send up to 2,000 events per call. Each call yields at most one receipt. Handle both settled
+  results independently and inspect `fieldWarnings` and `skippedTransactionIds`. With
+  `validateOnly: true`, `submittedTransactionIds` is always empty. For live uploads, remove that
+  flag and record `requestId` only against `submittedTransactionIds` for that destination.
+  A receipt confirms submission. Check Google's diagnostics for attribution.
+- `skippedEvents` explains each entry in `skippedTransactionIds` in the same order. Both
+  destinations report `missing_identifier`. GA4 also reports `too_old` (72 hours or older)
+  and `future_timestamp` (more than two minutes ahead). Only the last has `retryable: true`.
+  Schedule that event at or after `retryAt`, its original UTC timestamp. Waiting alone cannot
+  fix a missing identifier, even when the event is also in the future.
+- The client refreshes and retries once on a 401. Other failures reject the call. The job owns
+  retry scheduling and deduplication. Keep the original transaction IDs when retrying.
+  For Google HTTP failures, `JSON.parse(error.body)` on a `ConversionsApiError` always yields
+  an object with `operation`. Safe OAuth codes, RPC status and field violations are included
+  when available. Free-form error text is discarded.
 
 ### Tracking an occurrence once (`trackOnce`)
 
