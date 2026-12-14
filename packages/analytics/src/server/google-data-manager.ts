@@ -12,10 +12,8 @@
  * `track()` call, so the ids agree by construction. `transactionId` is therefore required in
  * that mode; this sender always sends one (the event id when there is no natural order id).
  *
- * Auth is a plain OAuth2 access token with the `datamanager` scope — no Google Ads developer
- * token, no API Center approval. The caller exchanges its stored refresh token for the access
- * token (one POST to oauth2.googleapis.com) and refreshes it however it likes; this module
- * stays out of the OAuth business, exactly as it stays out of Meta's.
+ * The TrackEvent adapter accepts a short-lived access token. The companion batch client
+ * (createGoogleDataManager) manages OAuth for scheduled uploads across different users.
  *
  * https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest
  * https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/upgrade/field-mappings
@@ -25,7 +23,7 @@
 import { createHash } from 'node:crypto';
 import { fetch } from '@shware/utils';
 import { IGNORED_EVENTS } from '../third-parties/ignored-events';
-import type { TrackEvent, TrackName, UserProvidedData } from '../track/types';
+import type { TrackEvent, TrackName, TrackTags, UserProvidedData } from '../track/types';
 import { resolveActionSource } from './action-source';
 import { googleClickIds } from './click-ids';
 import { ConversionsApiError } from './conversions-api-error';
@@ -112,7 +110,8 @@ function getUserIdentifiers(data: UserProvidedData): Record<string, string>[] {
   const identifiers: Record<string, string>[] = [];
   const emails = Array.isArray(data.email) ? data.email : data.email ? [data.email] : [];
   for (const email of emails) {
-    identifiers.push({ emailAddress: sha256(normalizeEmail(email)) });
+    const normalized = normalizeEmail(email);
+    if (normalized) identifiers.push({ emailAddress: sha256(normalized) });
   }
   const phones = Array.isArray(data.phone_number)
     ? data.phone_number
@@ -121,7 +120,7 @@ function getUserIdentifiers(data: UserProvidedData): Record<string, string>[] {
       : [];
   for (const phone of phones) {
     // Phones are already E.164 by the schema ('+' then digits); hash after a defensive trim.
-    identifiers.push({ phoneNumber: sha256(phone.trim()) });
+    if (phone.trim()) identifiers.push({ phoneNumber: sha256(phone.trim()) });
   }
   return identifiers.slice(0, MAX_USER_IDENTIFIERS);
 }
@@ -188,18 +187,27 @@ export function getDataManagerEvent(
     currency: normalizeCurrency(event.properties?.currency),
   };
 
-  const { gclid, gbraid, wbraid } = googleClickIds(event.tags);
-  if (gclid) dmEvent.adIdentifiers = gbraid ? { gclid, gbraid } : { gclid };
-  else if (gbraid) dmEvent.adIdentifiers = { gbraid };
-  else if (wbraid) dmEvent.adIdentifiers = { wbraid };
+  const match = googleMatchData(event.tags, data);
+  if (!match.adIdentifiers && !match.userData) return undefined;
+  return { ...dmEvent, ...match };
+}
+
+/** Both TrackEvent forwarding and scheduled uploads use the same matching rules. */
+export function googleMatchData(tags: TrackTags, data: UserProvidedData) {
+  const match: Pick<DataManagerEvent, 'adIdentifiers' | 'userData'> = {};
+  const { gclid, gbraid, wbraid } = googleClickIds({
+    ...tags,
+    gclid: tags.gclid?.trim(),
+    gbraid: tags.gbraid?.trim(),
+    wbraid: tags.wbraid?.trim(),
+  });
+  if (gclid) match.adIdentifiers = gbraid ? { gclid, gbraid } : { gclid };
+  else if (gbraid) match.adIdentifiers = { gbraid };
+  else if (wbraid) match.adIdentifiers = { wbraid };
 
   const userIdentifiers = getUserIdentifiers(data);
-  if (userIdentifiers.length > 0) dmEvent.userData = { userIdentifiers };
-
-  // With neither a click id nor an identifier Google has nothing to match on; skip.
-  if (!dmEvent.adIdentifiers && !dmEvent.userData) return undefined;
-
-  return dmEvent;
+  if (userIdentifiers.length) match.userData = { userIdentifiers };
+  return match;
 }
 
 export interface DataManagerResponse {
@@ -207,7 +215,28 @@ export interface DataManagerResponse {
 }
 
 /** The API takes at most 2000 events per request. */
-const MAX_EVENTS_PER_REQUEST = 2000;
+export const MAX_EVENTS_PER_REQUEST = 2000;
+
+export function googleAdsAccount(id: string) {
+  return { accountType: 'GOOGLE_ADS', accountId: id.replace(/-/g, '') };
+}
+
+export function postDataManagerEvents(
+  accessToken: string,
+  body: string,
+  options: { retries: number; signal?: AbortSignal }
+) {
+  return fetch(ENDPOINT, {
+    method: 'POST',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body,
+  });
+}
 
 /**
  * Uploads the configured conversions from a batch of events. An unusable event is skipped; a
@@ -231,15 +260,10 @@ export async function sendEvents(
     .filter((dmEvent): dmEvent is DataManagerEvent => dmEvent !== undefined);
   if (dmEvents.length === 0) return undefined;
 
-  const operatingAccount = {
-    accountType: 'GOOGLE_ADS',
-    accountId: auth.operatingAccountId.replace(/-/g, ''),
-  };
+  const operatingAccount = googleAdsAccount(auth.operatingAccountId);
   // One destination per conversion action present in the batch; each event points at its own
   // through destinationReferences, so mixed-action batches go out as one request.
-  const loginAccount = auth.loginAccountId
-    ? { accountType: 'GOOGLE_ADS', accountId: auth.loginAccountId.replace(/-/g, '') }
-    : undefined;
+  const loginAccount = auth.loginAccountId ? googleAdsAccount(auth.loginAccountId) : undefined;
   const actions = Array.from(new Set(dmEvents.flatMap((dmEvent) => dmEvent.destinationReferences)));
   const destinations = actions.map((action) => {
     const destination: Record<string, unknown> = {
@@ -266,16 +290,8 @@ export async function sendEvents(
       body.consent = options.consent;
     }
 
-    const response = await fetch(ENDPOINT, {
-      method: 'POST',
-      // Retried although a POST: the platform deduplicates on the `event id` each event carries.
+    const response = await postDataManagerEvents(auth.accessToken, JSON.stringify(body), {
       retries: 3,
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: `Bearer ${auth.accessToken}`,
-      },
-      body: JSON.stringify(body),
     });
     // The first failed request ends the batch: sending it again sends every request again, and
     // the platform deduplicates the ones that had gone through.

@@ -452,6 +452,55 @@ for a network failure; neither carries a token), for a caller using them directl
 List events the server reports itself in `setupAnalytics({ excludeFromIntegrations })` so the
 browser does not send them too.
 
+### Google Data Manager batches (`createGoogleDataManager`)
+
+For a server job that reads purchases from a ledger, put each buyer's matching data on their own
+event. Create one client per OAuth grant and reuse it across calls. The client shares an in-flight
+refresh and caches the short-lived access token in memory. Keep the credentials on the server.
+The Google account needs the `datamanager` scope and access to each destination you use. Check
+[GA4 multi-source event availability](https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events)
+for the property before rollout.
+
+```ts
+import { createGoogleDataManager } from '@shware/analytics/server';
+
+const gdm = createGoogleDataManager({ clientId, clientSecret, refreshToken });
+
+const events = orders.map((order) => ({
+  eventName: 'purchase',
+  transactionId: order.id, // the same ID the browser reports
+  eventTimestamp: order.paidAt, // Date or ISO 8601 string with time zone
+  conversionValue: order.total,
+  currency: order.currency,
+  userId: order.userId,
+  tags: order.clickTags, // e.g. { gclid: '...' } from the selected session
+  userData: { email: order.email }, // raw, normalized and hashed by the SDK
+  consent: order.consent,
+}));
+
+const [ads, ga4] = await Promise.allSettled([
+  gdm.sendGoogleAdsEvents({ customerId, conversionActionId, events, validateOnly: true }),
+  gdm.sendGa4Events({ propertyId, measurementId, events, validateOnly: true }),
+]);
+```
+
+- For Ads manager access, pass `loginAccountId` alongside `customerId`. Ads skips events without
+  a click ID or matching user data. GA4 keeps them and accepts `eventName`, `userId`, the web
+  stream's `clientId` and `additionalEventParameters`. These fields stay out of Ads requests.
+- Optional `cartData.items` take `itemId`, `quantity` and `unitPrice`. For
+  [Ads cart reporting](https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events),
+  also supply the actual Merchant Center `merchantProductId` on every item. Otherwise the SDK
+  omits the whole cart from Ads and still sends the conversion value. GA4 retains the items.
+- Consent is optional and has no default. A per-event signal takes precedence over batch consent.
+  Provide only signals that apply to the users in the request.
+- Send up to 2,000 events per call. Each call yields at most one receipt. Handle both settled
+  results independently and inspect `fieldWarnings` and `skippedTransactionIds`. With
+  `validateOnly: true`, `submittedTransactionIds` is always empty. For live uploads, remove that
+  flag and record `requestId` only against `submittedTransactionIds` for that destination.
+  A receipt confirms submission. Check Google's diagnostics for attribution.
+- The client refreshes and retries once on a 401. Other failures reject the call. The job owns
+  retry scheduling and deduplication. Keep the original transaction IDs when retrying.
+
 ### Tracking an occurrence once (`trackOnce`)
 
 A payment result page can be reloaded or reopened from history, and a store transaction can be delivered again; each would report the same `purchase` again. `trackOnce` takes the key that identifies the occurrence and tracks it at most once per key:

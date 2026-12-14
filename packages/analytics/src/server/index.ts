@@ -22,6 +22,15 @@ export {
   type GoogleAdsConversionConfig,
   type GoogleAdsConversionsOptions,
 } from './google-data-manager';
+export {
+  createGoogleDataManager,
+  type GoogleDataManagerCredentials,
+  type GoogleDataManagerEvent,
+  type Ga4DataManagerEvent,
+  type GoogleAdsBatch,
+  type Ga4Batch,
+  type GoogleDataManagerResult,
+} from './google-data-manager-client';
 
 export {
   sendEvents as sendMicrosoftEvents,
