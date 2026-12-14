@@ -495,8 +495,9 @@ const [ads, ga4] = await Promise.allSettled([
   access. Ads skips events without a Google click ID or matching user data.
 - [GA4 web events](https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#identifier_requirements)
   need a `clientId`, `userId`, `gclid` or matching `userData`. The SDK sends `gbraid` and `wbraid`
-  only to Ads. GA4 skips events without a supported identifier, in the future or at least 72 hours
-  old. To join an event collected by gtag.js, send the matching data
+  only to Ads. For GA4 timestamps up to two minutes ahead, the SDK sends the batch start time
+  and leaves the source event unchanged. This tolerance applies only to GA4. To join an event
+  collected by gtag.js, send the matching data
   [within 48 hours of the original client event](https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#event_field_requirements).
 - Use a Date or a timestamp with an explicit time zone. Negative conversion values and invalid
   dates reject the batch locally with a zero-based input index. The SDK trims transaction IDs
@@ -513,10 +514,16 @@ const [ads, ga4] = await Promise.allSettled([
   `validateOnly: true`, `submittedTransactionIds` is always empty. For live uploads, remove that
   flag and record `requestId` only against `submittedTransactionIds` for that destination.
   A receipt confirms submission. Check Google's diagnostics for attribution.
+- `skippedEvents` explains each entry in `skippedTransactionIds` in the same order. Both
+  destinations report `missing_identifier`. GA4 also reports `too_old` (72 hours or older)
+  and `future_timestamp` (more than two minutes ahead). Only the last has `retryable: true`.
+  Schedule that event at or after `retryAt`, its original UTC timestamp. Waiting alone cannot
+  fix a missing identifier, even when the event is also in the future.
 - The client refreshes and retries once on a 401. Other failures reject the call. The job owns
   retry scheduling and deduplication. Keep the original transaction IDs when retrying.
-  Google HTTP failures expose a sanitized `ConversionsApiError.body` with the operation, known
-  OAuth code or RPC status and field violations when available. Free-form error text is discarded.
+  For Google HTTP failures, `JSON.parse(error.body)` on a `ConversionsApiError` always yields
+  an object with `operation`. Safe OAuth codes, RPC status and field violations are included
+  when available. Free-form error text is discarded.
 
 ### Tracking an occurrence once (`trackOnce`)
 

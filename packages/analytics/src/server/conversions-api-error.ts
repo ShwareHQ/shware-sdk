@@ -10,7 +10,7 @@ export class ConversionsApiError extends Error {
   constructor(
     readonly platform: 'meta' | 'reddit' | 'openai' | 'linkedin' | 'microsoft' | 'google',
     readonly status: number,
-    /** The platform's response body. Google returns a sanitized error summary here. */
+    /** The platform's response body. For Google, always a sanitized JSON string containing operation. */
     readonly body: string
   ) {
     super(`Failed to send ${platform} conversions, status: ${status}, body: ${body}`);

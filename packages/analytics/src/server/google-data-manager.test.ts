@@ -122,6 +122,7 @@ describe('createGoogleDataManager', () => {
       requestId: 'receipt',
       submittedTransactionIds: ['first', 'second', 'third'],
       skippedTransactionIds: ['fourth'],
+      skippedEvents: [{ transactionId: 'fourth', reason: 'missing_identifier', retryable: false }],
       fieldWarnings: [],
     });
     const common = {
@@ -245,12 +246,80 @@ describe('createGoogleDataManager', () => {
     };
     const skipped = await gdm.sendGA4Events({ ...ga4, events: [older, future] });
     expect(skipped.skippedTransactionIds).toEqual(['old', 'future']);
+    expect(skipped.skippedEvents).toEqual([
+      { transactionId: 'old', reason: 'too_old', retryable: false },
+      {
+        transactionId: 'future',
+        reason: 'future_timestamp',
+        retryable: true,
+        retryAt: future.eventTimestamp.toISOString(),
+      },
+    ]);
     expect(fetchMock).not.toHaveBeenCalled();
     const result = await gdm.sendGA4Events({ ...ga4, events: [older, recent] });
     expect(result.submittedTransactionIds).toEqual(['ok']);
     expect(result.skippedTransactionIds).toEqual(['old']);
     const adsResult = await gdm.sendGoogleAdsEvents({ ...ads, events: [older] });
     expect(adsResult.submittedTransactionIds).toEqual(['old']);
+  });
+
+  it('clamps GA4 clock skew through two minutes and preserves the source timestamps', async () => {
+    const gdm = createGoogleDataManager(credentials);
+    const now = Date.now();
+    const dates = [-1, 0, 5000, 120000, 120001].map((delta) => new Date(now + delta));
+    const events = dates.map((eventTimestamp, i) => ({
+      ...purchase,
+      transactionId: String(i),
+      eventTimestamp,
+    }));
+    const result = await gdm.sendGA4Events({ ...ga4, events });
+    expect(result.submittedTransactionIds).toEqual(['0', '1', '2', '3']);
+    expect(result.skippedTransactionIds).toEqual(['4']);
+    expect(result.skippedEvents).toEqual([
+      {
+        transactionId: '4',
+        reason: 'future_timestamp',
+        retryable: true,
+        retryAt: new Date(now + 120001).toISOString(),
+      },
+    ]);
+    expect(
+      uploads()[0].events.map((event: { eventTimestamp: string }) => event.eventTimestamp)
+    ).toEqual([-1, 0, 0, 0].map((delta) => new Date(now + delta).toISOString()));
+    expect(dates.map((d) => d.getTime() - now)).toEqual([-1, 0, 5000, 120000, 120001]);
+    vi.setSystemTime(now + 120001);
+    const retry = await gdm.sendGA4Events({ ...ga4, events: events.slice(4) });
+    expect(retry.submittedTransactionIds).toEqual(['4']);
+    expect(retry.skippedEvents).toEqual([]);
+  });
+
+  it('does not suggest retrying a future order without a usable identifier', async () => {
+    const gdm = createGoogleDataManager(credentials);
+    const result = await gdm.sendGA4Events({
+      ...ga4,
+      validateOnly: true,
+      events: [
+        {
+          ...purchase,
+          transactionId: ' missing ',
+          userId: undefined,
+          clientId: undefined,
+          eventTimestamp: new Date(Date.now() + 300000),
+        },
+        {
+          ...purchase,
+          transactionId: 'expired',
+          eventTimestamp: new Date(Date.now() - 72 * 3600000),
+        },
+        purchase,
+      ],
+    });
+    expect(result.skippedEvents).toEqual([
+      { transactionId: 'missing', reason: 'missing_identifier', retryable: false },
+      { transactionId: 'expired', reason: 'too_old', retryable: false },
+    ]);
+    expect(result.skippedTransactionIds).toEqual(['missing', 'expired']);
+    expect(uploads()[0].events).toHaveLength(1);
   });
 
   it('normalizes Ads cart IDs and omitted transaction IDs', async () => {
@@ -438,11 +507,31 @@ describe('createGoogleDataManager', () => {
     expect(response.bodyUsed).toBe(true);
   });
 
+  it('always returns a JSON error body when Google supplies no safe diagnostics', async () => {
+    const gdm = createGoogleDataManager(credentials);
+    fetchMock.mockResolvedValueOnce(token()).mockResolvedValueOnce(
+      Response.json(
+        {
+          error: {
+            message: 'private',
+            details: [{ fieldViolations: [{ description: 'hidden' }] }],
+          },
+        },
+        { status: 400 }
+      )
+    );
+    await expect(gdm.sendGA4Events({ ...ga4, events: [purchase] })).rejects.toMatchObject({
+      body: JSON.stringify({ operation: 'events.ingest' }),
+    });
+  });
+
   it('does not retain a failed refresh or leak response contents', async () => {
     const gdm = createGoogleDataManager(credentials);
     fetchMock.mockResolvedValueOnce(new Response('secret', { status: 400 }));
     const batch = { ...ga4, events: [purchase] };
-    await expect(gdm.sendGA4Events(batch)).rejects.toThrow(/token refresh$/);
+    await expect(gdm.sendGA4Events(batch)).rejects.toMatchObject({
+      body: JSON.stringify({ operation: 'token refresh' }),
+    });
     await expect(gdm.sendGA4Events(batch)).resolves.toMatchObject({ requestId: 'receipt' });
   });
 
@@ -453,7 +542,7 @@ describe('createGoogleDataManager', () => {
       .mockResolvedValueOnce(new Response('customer@example.com', { status: 403 }));
     await expect(
       gdm.sendGoogleAdsEvents({ ...ads, events: [{ ...purchase, tags: { wbraid: 'W' } }] })
-    ).rejects.toThrow(/events.ingest$/);
+    ).rejects.toMatchObject({ body: JSON.stringify({ operation: 'events.ingest' }) });
     const batch = { ...ga4, events: [purchase] };
     await expect(gdm.sendGA4Events(batch)).resolves.toMatchObject({
       submittedTransactionIds: ['first'],

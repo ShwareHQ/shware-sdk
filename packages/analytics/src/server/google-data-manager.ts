@@ -6,6 +6,7 @@ import { ConversionsApiError } from './conversions-api-error';
 const MAX_EVENTS_PER_REQUEST = 2000;
 const MAX_USER_IDENTIFIERS = 10;
 const GA4_WINDOW_MS = 72 * 60 * 60 * 1000;
+const GA4_CLOCK_SKEW_MS = 2 * 60 * 1000;
 
 /**
  * Optional default for a batch or an individual buyer's consent.
@@ -34,7 +35,10 @@ export interface GoogleDataManagerCredentials {
 export interface GoogleDataManagerEvent {
   /** Use the same stable ID for the browser event and every retry. */
   transactionId: string;
-  /** Time of the conversion, as a Date or an ISO 8601 string with a time zone. */
+  /**
+   * Time of the conversion, as a Date or an ISO 8601 string with a time zone.
+   * For GA4, the SDK clamps clock skew of up to two minutes ahead to the batch time.
+   */
   eventTimestamp: string | Date;
   conversionValue: number;
   currency: string;
@@ -114,6 +118,12 @@ export interface GA4Batch extends Batch<GA4DataManagerEvent> {
   measurementId: string;
 }
 
+/** A local skip. Only a future timestamp can become eligible by waiting alone. */
+export type GoogleDataManagerSkippedEvent = { transactionId: string } & (
+  | { reason: 'missing_identifier' | 'too_old'; retryable: false }
+  | { reason: 'future_timestamp'; retryable: true; retryAt: string }
+);
+
 /**
  * Google returns the receipt and warnings. The SDK tracks submitted and skipped IDs locally.
  * @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest#response-body | Ingestion response}
@@ -123,7 +133,9 @@ export interface GoogleDataManagerResult {
   requestId?: string;
   /** Empty for validation or when no event was sent. */
   submittedTransactionIds: string[];
-  /** No usable identifier for this destination, or outside GA4's 72-hour window. */
+  /** One entry per skipped input in input order. retryAt is the original timestamp in UTC. */
+  skippedEvents: GoogleDataManagerSkippedEvent[];
+  /** The same entries projected to their transaction IDs for existing callers. */
   skippedTransactionIds: string[];
   /** @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/FieldWarning | Field warning details} */
   fieldWarnings: { reason?: string; field?: string; description?: string }[];
@@ -147,9 +159,9 @@ function errorSummary(operation: string, body: unknown) {
       error
     )
   ) {
-    return JSON.stringify({ operation, error });
+    return { operation, error };
   }
-  if (!record(error)) return operation;
+  if (!record(error)) return { operation };
   const status = enumCode(error.status);
   const fieldViolations = [];
   for (const detail of Array.isArray(error.details) ? error.details : []) {
@@ -169,15 +181,15 @@ function errorSummary(operation: string, body: unknown) {
       if (field || reason) fieldViolations.push({ field, reason });
     }
   }
-  return status || fieldViolations.length
-    ? JSON.stringify({ operation, status, fieldViolations })
-    : operation;
+  return status || fieldViolations.length ? { operation, status, fieldViolations } : { operation };
 }
 
 async function readResponse(response: Response, operation: string) {
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok)
-    throw new ConversionsApiError('google', response.status, errorSummary(operation, body));
+  if (!response.ok) {
+    const summary = errorSummary(operation, body);
+    throw new ConversionsApiError('google', response.status, JSON.stringify(summary));
+  }
   if (!record(body)) {
     throw new Error(`Invalid Google ${operation} response`);
   }
@@ -338,18 +350,37 @@ function webEvent(event: GoogleDataManagerEvent, target: 'ads' | 'ga4', index: n
   };
 }
 
+function skip(
+  transactionId: string,
+  reason: 'missing_identifier' | 'too_old'
+): GoogleDataManagerSkippedEvent {
+  return { transactionId, reason, retryable: false };
+}
+
 function ga4Event(event: GA4DataManagerEvent, index: number, date: Date, now: number) {
   const eventName = event.eventName.trim();
   if (!eventName) throw new TypeError(`events[${index}].eventName is required`);
   const base = webEvent(event, 'ga4', index, date);
   const age = now - date.getTime();
-  if (age < 0 || age >= GA4_WINDOW_MS) return undefined;
+  if (age >= GA4_WINDOW_MS) return skip(base.transactionId, 'too_old');
   const clientId = event.clientId?.trim() || undefined;
   const userId = event.userId?.trim() || undefined;
   const gclid = base.adIdentifiers?.gclid;
-  if (!clientId && !userId && !gclid && !base.userData) return undefined;
+  if (!clientId && !userId && !gclid && !base.userData) {
+    return skip(base.transactionId, 'missing_identifier');
+  }
+  if (age < -GA4_CLOCK_SKEW_MS) {
+    return {
+      transactionId: base.transactionId,
+      reason: 'future_timestamp',
+      retryable: true,
+      retryAt: base.eventTimestamp,
+    } satisfies GoogleDataManagerSkippedEvent;
+  }
   return {
     ...base,
+    // GA4 rejects even a few seconds in the future. Leave the caller's source date untouched.
+    eventTimestamp: age < 0 ? new Date(now).toISOString() : base.eventTimestamp,
     adIdentifiers: gclid ? { gclid } : undefined,
     eventName,
     clientId,
@@ -396,21 +427,28 @@ export function createGoogleDataManager(credentials: GoogleDataManagerCredential
       index: number,
       date: Date,
       now: number
-    ) => ReturnType<typeof webEvent> | undefined
+    ) => ReturnType<typeof webEvent> | GoogleDataManagerSkippedEvent
   ): Promise<GoogleDataManagerResult> {
     if (batch.events.length > MAX_EVENTS_PER_REQUEST) {
       throw new RangeError('Send at most 2000 events per Google Data Manager batch');
     }
-    const skippedTransactionIds: string[] = [];
+    const skippedEvents: GoogleDataManagerSkippedEvent[] = [];
     const events = [];
     const now = Date.now();
     for (const [index, input] of batch.events.entries()) {
       const event = build(input, index, timestamp(input.eventTimestamp, index), now);
-      if (event) events.push(event);
-      else skippedTransactionIds.push(input.transactionId.trim());
+      if ('reason' in event) skippedEvents.push(event);
+      else events.push(event);
     }
-    if (!events.length)
-      return { submittedTransactionIds: [], skippedTransactionIds, fieldWarnings: [] };
+    const skippedTransactionIds = skippedEvents.map((event) => event.transactionId);
+    if (!events.length) {
+      return {
+        submittedTransactionIds: [],
+        skippedEvents,
+        skippedTransactionIds,
+        fieldWarnings: [],
+      };
+    }
 
     const validateOnly = batch.validateOnly ?? false;
     const body = JSON.stringify({
@@ -448,6 +486,7 @@ export function createGoogleDataManager(credentials: GoogleDataManagerCredential
     return {
       requestId: typeof requestId === 'string' ? requestId : undefined,
       submittedTransactionIds: validateOnly ? [] : events.map((event) => event.transactionId),
+      skippedEvents,
       skippedTransactionIds,
       fieldWarnings: Array.isArray(fieldWarnings) ? fieldWarnings : [],
     };
@@ -461,7 +500,9 @@ export function createGoogleDataManager(credentials: GoogleDataManagerCredential
     async sendGoogleAdsEvents(batch: GoogleAdsBatch) {
       return send(batch, adsDestination(batch), (input, index, date) => {
         const event = webEvent(input, 'ads', index, date);
-        return event.adIdentifiers || event.userData ? event : undefined;
+        return event.adIdentifiers || event.userData
+          ? event
+          : skip(event.transactionId, 'missing_identifier');
       });
     },
     /**

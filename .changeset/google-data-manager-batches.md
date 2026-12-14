@@ -6,4 +6,4 @@ Replace the Google Ads TrackEvent adapter in `@shware/analytics/server` with `cr
 
 The standalone `sendGoogleAdsEvents`, `getDataManagerEvent`, `normalizeEmail` and adapter-specific types are removed. The client refreshes OAuth tokens and returns a receipt, submitted and skipped transaction IDs, and field warnings.
 
-Callers now own retries for network failures, HTTP 429 and 5xx responses. The client retries once after a 401. Use an UPLOAD_CLICKS action for Ads. Check `skippedTransactionIds` for unmatched events and GA4 timestamps outside the 72-hour window.
+Callers now own retries for network failures, HTTP 429 and 5xx responses. The client retries once after a 401. Use an UPLOAD_CLICKS action for Ads. Use `skippedEvents` alongside `skippedTransactionIds` for reasons and retry timing. The SDK tolerates up to two minutes of forward clock skew for GA4. Google HTTP error bodies are always sanitized JSON strings.

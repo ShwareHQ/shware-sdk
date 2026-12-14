@@ -19,6 +19,7 @@ export {
   type GoogleAdsConsent,
   type GA4Batch,
   type GoogleDataManagerResult,
+  type GoogleDataManagerSkippedEvent,
 } from './google-data-manager';
 
 export {
