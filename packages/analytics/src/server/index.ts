@@ -11,6 +11,7 @@ export { sendEvents as sendLinkedinEvents, linkedinConversions } from './linkedi
 export { sendEvents as sendOpenAIEvents, openaiConversions } from './openai-conversions-api';
 export {
   createGoogleDataManager,
+  type GoogleDataManager,
   type GoogleDataManagerCredentials,
   type GoogleDataManagerEvent,
   type GA4DataManagerEvent,

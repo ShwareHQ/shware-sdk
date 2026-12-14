@@ -5,6 +5,7 @@ import { ConversionsApiError } from './conversions-api-error';
 
 const MAX_EVENTS_PER_REQUEST = 2000;
 const MAX_USER_IDENTIFIERS = 10;
+const GA4_WINDOW_MS = 72 * 60 * 60 * 1000;
 
 /**
  * Optional default for a batch or an individual buyer's consent.
@@ -68,7 +69,8 @@ export interface GoogleDataManagerEvent {
 }
 
 /**
- * GA4 multi-source event for a web stream. Only GA4 receives these additional fields.
+ * GA4 web events need a client ID, user ID, GCLID or user-provided data within the last 72 hours.
+ * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#identifier_requirements | GA4 identifiers}
  * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#event_field_requirements | GA4 event fields}
  * @see {@link https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#add_event_parameters | Additional event parameters}
  */
@@ -93,7 +95,7 @@ interface Batch<T> {
 }
 
 /**
- * One Google Ads conversion action. Supply loginAccountId for manager account access.
+ * One UPLOAD_CLICKS action (Website — Import from clicks). Set loginAccountId for manager access.
  * @see {@link https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events#prepare_destinations | Ads conversion destination}
  * @see {@link https://developers.google.com/data-manager/api/devguides/concepts/destinations#ads-manager-access | Manager accounts}
  */
@@ -121,20 +123,65 @@ export interface GoogleDataManagerResult {
   requestId?: string;
   /** Empty for validation or when no event was sent. */
   submittedTransactionIds: string[];
-  /** Ads transactions omitted because they had no usable matching identifiers. */
+  /** No usable identifier for this destination, or outside GA4's 72-hour window. */
   skippedTransactionIds: string[];
   /** @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/FieldWarning | Field warning details} */
   fieldWarnings: { reason?: string; field?: string; description?: string }[];
 }
 
-// Responses may echo credentials or customer fields. Never include the raw body in errors.
+// Never echo Google's free-form messages, descriptions, metadata or rejected values.
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function enumCode(value: unknown) {
+  return typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,99}$/.test(value) ? value : undefined;
+}
+
+/** @see {@link https://developers.google.com/data-manager/api/reference/rest/v1/ErrorReason | Data Manager error reasons} */
+function errorSummary(operation: string, body: unknown) {
+  const error = record(body) ? body.error : undefined;
+  if (
+    typeof error === 'string' &&
+    /^(invalid_(client|grant|request|scope)|unauthorized_client|unsupported_grant_type|temporarily_unavailable|server_error)$/.test(
+      error
+    )
+  ) {
+    return JSON.stringify({ operation, error });
+  }
+  if (!record(error)) return operation;
+  const status = enumCode(error.status);
+  const fieldViolations = [];
+  for (const detail of Array.isArray(error.details) ? error.details : []) {
+    if (!record(detail) || !Array.isArray(detail.fieldViolations)) continue;
+    for (const violation of detail.fieldViolations) {
+      if (!record(violation)) continue;
+      const reason = enumCode(violation.reason);
+      const path = violation.field;
+      const field =
+        typeof path === 'string' &&
+        path.length <= 200 &&
+        /^(events|destinations|consent|encoding|validate_?only)(?:\[\d+\])?(?:\.[a-zA-Z_]+(?:\[\d+\])?)*$/.test(
+          path
+        )
+          ? path
+          : undefined;
+      if (field || reason) fieldViolations.push({ field, reason });
+    }
+  }
+  return status || fieldViolations.length
+    ? JSON.stringify({ operation, status, fieldViolations })
+    : operation;
+}
+
 async function readResponse(response: Response, operation: string) {
-  if (!response.ok) throw new ConversionsApiError('google', response.status, operation);
   const body: unknown = await response.json().catch(() => null);
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+  if (!response.ok)
+    throw new ConversionsApiError('google', response.status, errorSummary(operation, body));
+  if (!record(body)) {
     throw new Error(`Invalid Google ${operation} response`);
   }
-  return body as Record<string, unknown>;
+  return body;
 }
 
 async function refresh({ clientId, clientSecret, refreshToken }: GoogleDataManagerCredentials) {
@@ -181,7 +228,7 @@ function ga4Destination({ propertyId, measurementId }: GA4Batch) {
   return {
     operatingAccount: property,
     loginAccount: property,
-    productDestinationId: measurementId,
+    productDestinationId: measurementId.toUpperCase(),
   };
 }
 
@@ -208,7 +255,8 @@ function googleMatchData(tags: TrackTags, data: UserProvidedData) {
     wbraid: tags.wbraid?.trim(),
   });
   // GCLID can accompany GBRAID. Only fall back to WBRAID when neither is present.
-  const adIdentifiers = gclid || gbraid ? { gclid, gbraid } : wbraid ? { wbraid } : undefined;
+  const adIdentifiers: { gclid?: string; gbraid?: string; wbraid?: string } | undefined =
+    gclid || gbraid ? { gclid, gbraid } : wbraid ? { wbraid } : undefined;
   const userIdentifiers: ({ emailAddress: string } | { phoneNumber: string })[] = [];
   for (const email of [data.email].flat()) {
     const normalized = email && normalizeEmail(email);
@@ -226,56 +274,91 @@ function googleMatchData(tags: TrackTags, data: UserProvidedData) {
   };
 }
 
-function webEvent(event: GoogleDataManagerEvent, target: 'ads' | 'ga4') {
-  const { transactionId, eventTimestamp, conversionValue, cartData, consent } = event;
+function timestamp(value: string | Date, index: number) {
+  const invalid = () =>
+    new TypeError(
+      `events[${index}].eventTimestamp must be a valid Date or ISO 8601 timestamp with a time zone`
+    );
+  if (typeof value === 'string') {
+    // Date.parse accepts local times and rolls e.g. February 30 into March.
+    if (
+      !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(
+        value
+      )
+    )
+      throw invalid();
+    const day = value.slice(0, 10);
+    const midnight = new Date(`${day}T00:00:00Z`);
+    if (!Number.isFinite(midnight.getTime()) || !midnight.toISOString().startsWith(day))
+      throw invalid();
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) throw invalid();
+  return date;
+}
+
+function webEvent(event: GoogleDataManagerEvent, target: 'ads' | 'ga4', index: number, date: Date) {
+  const { conversionValue, cartData, consent } = event;
+  const transactionId = event.transactionId.trim();
   const currency = event.currency.trim().toUpperCase();
-  if (!transactionId.trim() || !Number.isFinite(conversionValue) || !/^[A-Z]{3}$/.test(currency)) {
-    throw new TypeError('Invalid Google conversion ID, value or currency');
+  if (!transactionId) throw new TypeError(`events[${index}].transactionId is required`);
+  if (!Number.isFinite(conversionValue) || conversionValue < 0) {
+    throw new TypeError(`events[${index}].conversionValue must be a finite non-negative value`);
   }
-  if (
-    cartData &&
-    (!cartData.items.length ||
-      cartData.items.some(
-        (item) =>
-          !item.itemId.trim() ||
-          !Number.isSafeInteger(item.quantity) ||
-          item.quantity < 1 ||
-          !Number.isFinite(item.unitPrice)
-      ))
-  ) {
-    throw new TypeError('Invalid Google cart item');
-  }
-  // Sending a partial cart misstates the order. Never guess a Merchant Center ID.
-  const includeCart =
-    cartData &&
-    (target === 'ga4' || cartData.items.every((item) => item.merchantProductId?.trim()));
-  // Allow-list fields so the same input can safely go to both destinations.
+  if (!/^[A-Z]{3}$/.test(currency))
+    throw new TypeError(`events[${index}].currency must be a three-letter code`);
+  if (cartData && !cartData.items.length)
+    throw new TypeError(`events[${index}].cartData.items must not be empty`);
+  const items = cartData?.items.map((item, itemIndex) => {
+    const itemId = item.itemId.trim();
+    const { quantity, unitPrice } = item;
+    if (!itemId || !Number.isSafeInteger(quantity) || quantity < 1 || !Number.isFinite(unitPrice)) {
+      throw new TypeError(`Invalid events[${index}].cartData.items[${itemIndex}]`);
+    }
+    return {
+      itemId,
+      quantity,
+      unitPrice,
+      merchantProductId: target === 'ads' ? item.merchantProductId?.trim() : undefined,
+    };
+  });
+  // Never send a partial cart or invent a Merchant Center ID.
+  const includeCart = items && (target === 'ga4' || items.every((item) => item.merchantProductId));
+  const { adIdentifiers, userData } = googleMatchData(event.tags ?? {}, event.userData ?? {});
   return {
     transactionId,
-    eventTimestamp: new Date(eventTimestamp).toISOString(),
+    eventTimestamp: date.toISOString(),
     eventSource: 'WEB',
     conversionValue,
     currency,
-    cartData: includeCart
-      ? {
-          items: cartData.items.map(({ itemId, quantity, unitPrice, merchantProductId }) => ({
-            itemId,
-            quantity,
-            unitPrice,
-            merchantProductId: target === 'ads' ? merchantProductId : undefined,
-          })),
-        }
-      : undefined,
+    cartData: includeCart ? { items } : undefined,
     consent,
-    ...googleMatchData(event.tags ?? {}, event.userData ?? {}),
+    adIdentifiers,
+    userData,
   };
 }
 
-function ga4Event(event: GA4DataManagerEvent) {
-  const { eventName, clientId, userId, additionalEventParameters } = event;
-  if (!eventName.trim()) throw new TypeError('Missing GA4 event name');
-  return { ...webEvent(event, 'ga4'), eventName, clientId, userId, additionalEventParameters };
+function ga4Event(event: GA4DataManagerEvent, index: number, date: Date, now: number) {
+  const eventName = event.eventName.trim();
+  if (!eventName) throw new TypeError(`events[${index}].eventName is required`);
+  const base = webEvent(event, 'ga4', index, date);
+  const age = now - date.getTime();
+  if (age < 0 || age >= GA4_WINDOW_MS) return undefined;
+  const clientId = event.clientId?.trim() || undefined;
+  const userId = event.userId?.trim() || undefined;
+  const gclid = base.adIdentifiers?.gclid;
+  if (!clientId && !userId && !gclid && !base.userData) return undefined;
+  return {
+    ...base,
+    adIdentifiers: gclid ? { gclid } : undefined,
+    eventName,
+    clientId,
+    userId,
+    additionalEventParameters: event.additionalEventParameters,
+  };
 }
+
+export type GoogleDataManager = ReturnType<typeof createGoogleDataManager>;
 
 /**
  * Server-only OAuth client. Each call represents at most one receipt so callers can lease,
@@ -308,17 +391,23 @@ export function createGoogleDataManager(credentials: GoogleDataManagerCredential
   async function send<T extends GoogleDataManagerEvent>(
     batch: Batch<T>,
     destination: ReturnType<typeof adsDestination | typeof ga4Destination>,
-    build: (event: T) => ReturnType<typeof webEvent> | undefined
+    build: (
+      event: T,
+      index: number,
+      date: Date,
+      now: number
+    ) => ReturnType<typeof webEvent> | undefined
   ): Promise<GoogleDataManagerResult> {
     if (batch.events.length > MAX_EVENTS_PER_REQUEST) {
       throw new RangeError('Send at most 2000 events per Google Data Manager batch');
     }
     const skippedTransactionIds: string[] = [];
     const events = [];
-    for (const input of batch.events) {
-      const event = build(input);
+    const now = Date.now();
+    for (const [index, input] of batch.events.entries()) {
+      const event = build(input, index, timestamp(input.eventTimestamp, index), now);
       if (event) events.push(event);
-      else skippedTransactionIds.push(input.transactionId);
+      else skippedTransactionIds.push(input.transactionId.trim());
     }
     if (!events.length)
       return { submittedTransactionIds: [], skippedTransactionIds, fieldWarnings: [] };
@@ -348,7 +437,10 @@ export function createGoogleDataManager(credentials: GoogleDataManagerCredential
       return response;
     }
     let response = await upload();
-    if (response.status === 401) response = await upload();
+    if (response.status === 401) {
+      await response.body?.cancel();
+      response = await upload();
+    }
     const { requestId, fieldWarnings } = await readResponse(response, 'events.ingest');
     if (!validateOnly && (typeof requestId !== 'string' || !requestId.trim())) {
       throw new Error('Missing Google Data Manager receipt');
@@ -363,12 +455,12 @@ export function createGoogleDataManager(credentials: GoogleDataManagerCredential
 
   return {
     /**
-     * Upload a batch of offline conversions to Google Ads.
+     * Upload web conversions to a Google Ads UPLOAD_CLICKS action.
      * @see {@link https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events | Send Google Ads events}
      */
     async sendGoogleAdsEvents(batch: GoogleAdsBatch) {
-      return send(batch, adsDestination(batch), (input) => {
-        const event = webEvent(input, 'ads');
+      return send(batch, adsDestination(batch), (input, index, date) => {
+        const event = webEvent(input, 'ads', index, date);
         return event.adIdentifiers || event.userData ? event : undefined;
       });
     },

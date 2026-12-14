@@ -490,13 +490,22 @@ const [ads, ga4] = await Promise.allSettled([
 ]);
 ```
 
-- For Ads manager access, pass `loginAccountId` alongside `customerId`. Ads skips events without
-  a click ID or matching user data. GA4 keeps them and accepts `eventName`, `userId`, the web
-  stream's `clientId` and `additionalEventParameters`. These fields stay out of Ads requests.
+- Use an [Ads UPLOAD_CLICKS action](https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events#prepare_destinations)
+  (Website — Import from clicks) for these web conversions. Pass `loginAccountId` for manager
+  access. Ads skips events without a Google click ID or matching user data.
+- [GA4 web events](https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#identifier_requirements)
+  need a `clientId`, `userId`, `gclid` or matching `userData`. The SDK sends `gbraid` and `wbraid`
+  only to Ads. GA4 skips events without a supported identifier, in the future or at least 72 hours
+  old. To join an event collected by gtag.js, send the matching data
+  [within 48 hours of the original client event](https://developers.google.com/data-manager/api/devguides/events/analytics/online/send-events#event_field_requirements).
+- Use a Date or a timestamp with an explicit time zone. Negative conversion values and invalid
+  dates reject the batch locally with a zero-based input index. The SDK trims transaction IDs
+  before sending them and reporting results.
 - Optional `cartData.items` take `itemId`, `quantity` and `unitPrice`. For
   [Ads cart reporting](https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/send-events),
   also supply the actual Merchant Center `merchantProductId` on every item. Otherwise the SDK
   omits the whole cart from Ads and still sends the conversion value. GA4 retains the items.
+  The optional Merchant Center account ID (`merchantId`) is omitted.
 - Consent is optional and has no default. A per-event signal takes precedence over batch consent.
   Provide only signals that apply to the users in the request.
 - Send up to 2,000 events per call. Each call yields at most one receipt. Handle both settled
@@ -506,6 +515,8 @@ const [ads, ga4] = await Promise.allSettled([
   A receipt confirms submission. Check Google's diagnostics for attribution.
 - The client refreshes and retries once on a 401. Other failures reject the call. The job owns
   retry scheduling and deduplication. Keep the original transaction IDs when retrying.
+  Google HTTP failures expose a sanitized `ConversionsApiError.body` with the operation, known
+  OAuth code or RPC status and field violations when available. Free-form error text is discarded.
 
 ### Tracking an occurrence once (`trackOnce`)
 

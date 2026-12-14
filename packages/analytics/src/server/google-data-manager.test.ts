@@ -33,6 +33,8 @@ const uploads = () =>
 const refreshes = () => fetchMock.mock.calls.filter(([url]) => url === oauth);
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-09-01T01:00:00Z'));
   fetchMock.mockReset().mockImplementation(async (url) => {
     if (url === oauth) return token();
     if (url === ingest) return receipt();
@@ -191,6 +193,129 @@ describe('createGoogleDataManager', () => {
     ]);
   });
 
+  it('requires one GA4 web identifier, trims values and leaves braids to Ads', async () => {
+    const gdm = createGoogleDataManager(credentials);
+    const input = { ...purchase, clientId: ' ', userId: '', eventName: ' purchase ' };
+    const result = await gdm.sendGA4Events({
+      ...ga4,
+      measurementId: 'g-abc123',
+      events: [
+        { ...input, transactionId: ' missing ', userData: { email: '  ' } },
+        { ...input, transactionId: 'gb', tags: { gbraid: 'gb' } },
+        { ...input, transactionId: 'wb', tags: { wbraid: 'wb' } },
+        { ...input, transactionId: ' click ', tags: { gclid: ' click ', gbraid: 'gb' } },
+        { ...input, transactionId: 'client', clientId: ' 1.2 ', tags: { wbraid: 'wb' } },
+        { ...input, transactionId: 'user', userId: ' user ', conversionValue: 0 },
+        { ...input, transactionId: 'mail', userData: { email: 'a@example.com' } },
+      ],
+    });
+    expect(result.skippedTransactionIds).toEqual(['missing', 'gb', 'wb']);
+    expect(result.submittedTransactionIds).toEqual(['click', 'client', 'user', 'mail']);
+    const [body] = uploads();
+    expect(body.destinations[0].productDestinationId).toBe('G-ABC123');
+    const [click, client, user, mail] = body.events;
+    expect(click).toMatchObject({ transactionId: 'click', eventName: 'purchase' });
+    expect(click.adIdentifiers).toEqual({ gclid: 'click' });
+    expect(click).not.toHaveProperty('userId');
+    expect(click).not.toHaveProperty('clientId');
+    expect(client.clientId).toBe('1.2');
+    expect(client).not.toHaveProperty('adIdentifiers');
+    expect(user).toMatchObject({ userId: 'user', conversionValue: 0 });
+    expect(mail.userData.userIdentifiers).toEqual([{ emailAddress: hash('a@example.com') }]);
+  });
+
+  it('applies the 72-hour limit only to GA4 and avoids OAuth when every event is skipped', async () => {
+    const gdm = createGoogleDataManager(credentials);
+    const hour = 3600_000;
+    const older = {
+      ...purchase,
+      transactionId: 'old',
+      eventTimestamp: new Date(Date.now() - 73 * hour),
+      tags: { gbraid: 'gb' },
+    };
+    const future = {
+      ...purchase,
+      transactionId: 'future',
+      eventTimestamp: new Date(Date.now() + hour),
+    };
+    const recent = {
+      ...purchase,
+      transactionId: 'ok',
+      eventTimestamp: new Date(Date.now() - 60 * hour),
+    };
+    const skipped = await gdm.sendGA4Events({ ...ga4, events: [older, future] });
+    expect(skipped.skippedTransactionIds).toEqual(['old', 'future']);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const result = await gdm.sendGA4Events({ ...ga4, events: [older, recent] });
+    expect(result.submittedTransactionIds).toEqual(['ok']);
+    expect(result.skippedTransactionIds).toEqual(['old']);
+    const adsResult = await gdm.sendGoogleAdsEvents({ ...ads, events: [older] });
+    expect(adsResult.submittedTransactionIds).toEqual(['old']);
+  });
+
+  it('normalizes Ads cart IDs and omitted transaction IDs', async () => {
+    const gdm = createGoogleDataManager(credentials);
+    const result = await gdm.sendGoogleAdsEvents({
+      ...ads,
+      events: [
+        { ...purchase, transactionId: ' skip ' },
+        {
+          ...purchase,
+          transactionId: ' order ',
+          tags: { wbraid: 'W' },
+          cartData: {
+            items: [
+              {
+                itemId: ' sku ',
+                merchantProductId: ' feed-sku ',
+                quantity: 1,
+                unitPrice: 25,
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(result.skippedTransactionIds).toEqual(['skip']);
+    expect(result.submittedTransactionIds).toEqual(['order']);
+    expect(uploads()[0].events[0].cartData.items[0]).toMatchObject({
+      itemId: 'sku',
+      merchantProductId: 'feed-sku',
+    });
+  });
+
+  it.each(['2026-09-01T01:00:00', '2026-02-30T01:00:00Z', 'not a date', new Date(Number.NaN)])(
+    'rejects an invalid or ambiguous event timestamp %s before OAuth',
+    async (eventTimestamp) => {
+      const gdm = createGoogleDataManager(credentials);
+      await expect(
+        gdm.sendGA4Events({ ...ga4, events: [purchase, { ...purchase, eventTimestamp }] })
+      ).rejects.toThrow('events[1].eventTimestamp');
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('identifies negative amounts and malformed cart rows by input index', async () => {
+    const gdm = createGoogleDataManager(credentials);
+    const events = [purchase, { ...purchase, conversionValue: -1 }];
+    await expect(gdm.sendGoogleAdsEvents({ ...ads, events })).rejects.toThrow(
+      'events[1].conversionValue'
+    );
+    await expect(gdm.sendGA4Events({ ...ga4, events })).rejects.toThrow(
+      'events[1].conversionValue'
+    );
+    await expect(
+      gdm.sendGA4Events({
+        ...ga4,
+        events: [
+          purchase,
+          { ...purchase, cartData: { items: [{ itemId: 'invalid', quantity: 0, unitPrice: 9 }] } },
+        ],
+      })
+    ).rejects.toThrow('events[1].cartData.items[0]');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('does no I/O for empty or unmatchable batches', async () => {
     const gdm = createGoogleDataManager(credentials);
     const result = await gdm.sendGoogleAdsEvents({
@@ -204,7 +329,6 @@ describe('createGoogleDataManager', () => {
   });
 
   it('shares one refresh across concurrent calls, renews early and isolates client instances', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
     const gdm = createGoogleDataManager(credentials);
     const batch = { ...ga4, events: [purchase] };
     await Promise.all([
@@ -237,13 +361,15 @@ describe('createGoogleDataManager', () => {
   });
 
   it('refreshes once on a 401 and resends the same payload', async () => {
+    const unauthorized = new Response('denied', { status: 401 });
     fetchMock
       .mockResolvedValueOnce(token('expired'))
-      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(unauthorized)
       .mockResolvedValueOnce(token('new'));
     const gdm = createGoogleDataManager(credentials);
     await gdm.sendGA4Events({ ...ga4, events: [purchase] });
     expect(refreshes()).toHaveLength(2);
+    expect(unauthorized.bodyUsed).toBe(true);
     expect(uploads()[0]).toEqual(uploads()[1]);
     expect(fetchMock.mock.calls[3]?.[1]?.headers).toMatchObject({ Authorization: 'Bearer new' });
   });
@@ -260,6 +386,56 @@ describe('createGoogleDataManager', () => {
     expect(uploads()).toHaveLength(2);
     await gdm.sendGA4Events(batch);
     expect(refreshes()).toHaveLength(3);
+  });
+
+  it.each(['invalid_grant', 'invalid_client'])('preserves OAuth error %s only', async (error) => {
+    const gdm = createGoogleDataManager(credentials);
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error, error_description: 'private-token' }, { status: 400 })
+    );
+    await expect(gdm.sendGA4Events({ ...ga4, events: [purchase] })).rejects.toMatchObject({
+      status: 400,
+      body: JSON.stringify({ operation: 'token refresh', error }),
+    });
+  });
+
+  it('retains only safe RPC status, field paths and reason codes on rejection', async () => {
+    const gdm = createGoogleDataManager(credentials);
+    const response = Response.json(
+      {
+        error: {
+          status: 'INVALID_ARGUMENT',
+          message: 'buyer@example.org',
+          details: [
+            {
+              fieldViolations: [
+                {
+                  field: 'events.events[0].event_timestamp',
+                  reason: 'EVENT_TIME_INVALID',
+                  description: 'private',
+                },
+                { field: 'events[1].cartData.items[0].quantity', reason: 'INVALID_NUMBER_FORMAT' },
+                { field: 'private@example.org', reason: 'unsafe-message' },
+              ],
+            },
+          ],
+        },
+      },
+      { status: 400 }
+    );
+    fetchMock.mockResolvedValueOnce(token()).mockResolvedValueOnce(response);
+    await expect(gdm.sendGA4Events({ ...ga4, events: [purchase] })).rejects.toMatchObject({
+      status: 400,
+      body: JSON.stringify({
+        operation: 'events.ingest',
+        status: 'INVALID_ARGUMENT',
+        fieldViolations: [
+          { field: 'events.events[0].event_timestamp', reason: 'EVENT_TIME_INVALID' },
+          { field: 'events[1].cartData.items[0].quantity', reason: 'INVALID_NUMBER_FORMAT' },
+        ],
+      }),
+    });
+    expect(response.bodyUsed).toBe(true);
   });
 
   it('does not retain a failed refresh or leak response contents', async () => {
