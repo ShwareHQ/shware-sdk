@@ -22,11 +22,6 @@ function toNumber(value: string | null): number | undefined {
   return value ? Number(value) : undefined;
 }
 
-/** Fills `ip_net` from `ip_address`, so every reader derives it the same way. */
-function withNetwork(geo: Geolocation): Geolocation {
-  return { ...geo, ip_net: ipNetwork(geo.ip_address) };
-}
-
 /**
  * `cf-connecting-ip` is always set by the Cloudflare edge and overwrites whatever the client sent,
  * so it is the only client IP header read here. `true-client-ip` is deliberately not read: the edge
@@ -41,8 +36,10 @@ function getClientIpFromCloudflare(r: Request): string | undefined {
 
 /** reference: https://developers.cloudflare.com/rules/transform/managed-transforms/reference/#add-visitor-location-headers */
 export function getGeolocationFromCloudflare(r: Request): Geolocation {
-  return withNetwork({
-    ip_address: getClientIpFromCloudflare(r),
+  const ip_address = getClientIpFromCloudflare(r);
+  return {
+    ip_address,
+    ip_net: ipNetwork(ip_address),
     city: r.headers.get('cf-ipcity') ?? undefined,
     country: r.headers.get('cf-ipcountry') ?? undefined,
     continent: r.headers.get('cf-ipcontinent') ?? undefined,
@@ -52,13 +49,15 @@ export function getGeolocationFromCloudflare(r: Request): Geolocation {
     metro_code: r.headers.get('cf-metro-code') ?? undefined,
     postal_code: r.headers.get('cf-postal-code') ?? undefined,
     time_zone: r.headers.get('cf-timezone') ?? undefined,
-  });
+  };
 }
 
 /** reference: https://github.com/vercel/vercel/blob/main/packages/functions/src/headers.ts */
 export function getGeolocationFromVercel(r: Request): Geolocation {
-  return withNetwork({
-    ip_address: r.headers.get('x-real-ip') ?? undefined,
+  const ip_address = r.headers.get('x-real-ip') ?? undefined;
+  return {
+    ip_address,
+    ip_net: ipNetwork(ip_address),
     city: r.headers.get('x-vercel-ip-city') ?? undefined,
     country: r.headers.get('x-vercel-ip-country') ?? undefined,
     continent: r.headers.get('x-vercel-ip-continent') ?? undefined,
@@ -66,7 +65,7 @@ export function getGeolocationFromVercel(r: Request): Geolocation {
     latitude: toNumber(r.headers.get('x-vercel-ip-latitude')),
     region: r.headers.get('x-vercel-ip-country-region') ?? undefined,
     postal_code: r.headers.get('x-vercel-ip-postal-code') ?? undefined,
-  });
+  };
 }
 
 function stripPort(value: string | null): string | null {
@@ -77,8 +76,10 @@ function stripPort(value: string | null): string | null {
 
 /** reference: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/adding-cloudfront-headers.html#cloudfront-headers-viewer-location */
 export function getGeolocationFromCloudfront(r: Request): Geolocation {
-  return withNetwork({
-    ip_address: stripPort(r.headers.get('CloudFront-Viewer-Address')) ?? undefined,
+  const ip_address = stripPort(r.headers.get('CloudFront-Viewer-Address')) ?? undefined;
+  return {
+    ip_address,
+    ip_net: ipNetwork(ip_address),
     city: r.headers.get('CloudFront-Viewer-City') ?? undefined,
     country: r.headers.get('CloudFront-Viewer-Country') ?? undefined,
     longitude: toNumber(r.headers.get('CloudFront-Viewer-Longitude')),
@@ -87,7 +88,7 @@ export function getGeolocationFromCloudfront(r: Request): Geolocation {
     metro_code: r.headers.get('CloudFront-Viewer-Metro-Code') ?? undefined,
     postal_code: r.headers.get('CloudFront-Viewer-Postal-Code') ?? undefined,
     time_zone: r.headers.get('CloudFront-Viewer-Time-Zone') ?? undefined,
-  });
+  };
 }
 
 export function getGeolocation(r: Request): Geolocation {
