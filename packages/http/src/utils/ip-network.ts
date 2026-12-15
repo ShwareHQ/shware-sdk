@@ -25,82 +25,45 @@
  *
  * Returns undefined for anything that is not an IP address, so a malformed header costs the tag,
  * never the request. A zone id (`fe80::1%eth0`) is dropped.
+ *
+ * Parsing and printing are the WHATWG URL host parser's (`new URL('http://[…]')`), which every
+ * runtime this package runs on has (Node, workerd, browsers), rather than `node:net`, which the
+ * browser builds of this package cannot import and which has no way to print an address anyway.
+ * Its IPv6 serializer is RFC 5952's, the same text Postgres prints for these prefixes.
  */
 export function ipNetwork(ip: string | null | undefined): string | undefined {
-  if (!ip) return undefined;
-  const address = ip.trim();
+  const address = ip?.trim().split('%')[0];
+  if (!address) return undefined;
   if (!address.includes(':')) {
-    const ipv4 = parseIPv4(address);
-    return ipv4 ? `${ipv4.join('.')}/32` : undefined;
+    // The URL parser also takes `1.2.3`, `0x7f.1` or `010.0.0.1` as IPv4 and rewrites them, and a
+    // name as a name: only an address it prints back unchanged is a dotted quad.
+    return /^[\d.]+$/.test(address) && host(address) === address ? `${address}/32` : undefined;
   }
-  const groups = parseIPv6(address.split('%')[0] ?? '');
-  if (!groups) return undefined;
+  const canonical = host(`[${address}]`)?.slice(1, -1);
+  if (!canonical) return undefined;
+  const groups = expand(canonical);
   // IPv4-mapped (::ffff:a.b.c.d): an IPv4 client seen through a dual-stack socket.
-  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
-    const [hi = 0, lo = 0] = groups.slice(6);
+  if (groups.slice(0, 5).every((g) => g === '0') && groups[5] === 'ffff') {
+    const [hi = 0, lo = 0] = groups.slice(6).map((g) => Number.parseInt(g, 16));
     return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}/32`;
   }
-  return `${formatIPv6Prefix(groups.slice(0, 4))}/64`;
+  return `${host(`[${groups.slice(0, 4).join(':')}::]`)?.slice(1, -1)}/64`;
 }
 
-/** Dotted-quad only: four decimal octets, no leading zeros (which some parsers read as octal). */
-function parseIPv4(address: string): number[] | undefined {
-  const parts = address.split('.');
-  if (parts.length !== 4) return undefined;
-  const octets: number[] = [];
-  for (const part of parts) {
-    if (!/^(0|[1-9]\d{0,2})$/.test(part)) return undefined;
-    const octet = Number(part);
-    if (octet > 255) return undefined;
-    octets.push(octet);
+/** The host the URL parser makes of `value`, undefined when it is not a valid one. */
+function host(value: string): string | undefined {
+  try {
+    return new URL(`http://${value}`).hostname;
+  } catch {
+    return undefined;
   }
-  return octets;
 }
 
-/** The eight 16-bit groups of an IPv6 address, `::` expanded and a dotted IPv4 tail folded in. */
-function parseIPv6(address: string): number[] | undefined {
-  const halves = address.split('::');
-  if (halves.length > 2) return undefined;
-  // A dotted IPv4 tail is the address's last 32 bits, so only the last half may end in one.
-  const toGroups = (part: string | undefined, last: boolean): number[] | undefined => {
-    if (!part) return [];
-    const groups: number[] = [];
-    const pieces = part.split(':');
-    for (const [i, piece] of pieces.entries()) {
-      if (last && i === pieces.length - 1 && piece.includes('.')) {
-        const ipv4 = parseIPv4(piece);
-        if (!ipv4) return undefined;
-        const [a = 0, b = 0, c = 0, d = 0] = ipv4;
-        groups.push((a << 8) | b, (c << 8) | d);
-      } else if (/^[0-9a-f]{1,4}$/i.test(piece)) {
-        groups.push(Number.parseInt(piece, 16));
-      } else {
-        return undefined;
-      }
-    }
-    return groups;
-  };
-  const head = toGroups(halves[0], halves.length === 1);
-  const tail = toGroups(halves[1], true);
-  if (!head || !tail) return undefined;
-  if (halves.length === 1) return head.length === 8 ? head : undefined;
-  // `::` stands for at least one group of zeros.
-  const missing = 8 - head.length - tail.length;
-  if (missing < 1) return undefined;
-  return [...head, ...Array.from({ length: missing }, () => 0), ...tail];
-}
-
-/**
- * A `/64` prefix followed by its 64 zero bits, as RFC 5952 writes it. The zero host half is
- * always the longest run of zeros (it is four groups, and any zero groups at the end of the
- * prefix join it), so the `::` always ends the address: the prefix's groups without its trailing
- * zeros, then `::`.
- */
-function formatIPv6Prefix(prefix: number[]): string {
-  let end = prefix.length;
-  while (end > 0 && prefix[end - 1] === 0) end--;
-  return `${prefix
-    .slice(0, end)
-    .map((g) => g.toString(16))
-    .join(':')}::`;
+/** The eight groups of a canonical IPv6 address (no dotted tail, at most one `::`). */
+function expand(canonical: string): string[] {
+  const [head = '', tail = ''] = canonical.split('::');
+  const first = head ? head.split(':') : [];
+  const last = tail ? tail.split(':') : [];
+  if (!canonical.includes('::')) return first;
+  return [...first, ...Array.from({ length: 8 - first.length - last.length }, () => '0'), ...last];
 }
