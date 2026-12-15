@@ -25,4 +25,12 @@ describe('getGeolocationFromCloudflare', () => {
     });
     expect(getGeolocation(r)).toMatchObject({ ip_address: '203.0.113.7', country: 'US' });
   });
+
+  test('derives ip_net from the client address', () => {
+    const v4 = request({ 'cf-connecting-ip': '203.0.113.7' });
+    expect(getGeolocationFromCloudflare(v4).ip_net).toBe('203.0.113.7/32');
+    const v6 = request({ 'cf-connecting-ip': '2607:fea8:1d40:6b00:9c3e:21ff:fe4a:7b10' });
+    expect(getGeolocationFromCloudflare(v6).ip_net).toBe('2607:fea8:1d40:6b00::/64');
+    expect(getGeolocationFromCloudflare(request({})).ip_net).toBeUndefined();
+  });
 });
