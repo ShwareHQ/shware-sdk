@@ -1,5 +1,12 @@
+import { ipNetwork } from './ip-network';
+
 export type Geolocation = {
   ip_address?: string;
+  /**
+   * The network `ip_address` belongs to, in CIDR notation: IPv4 as itself (`/32`), IPv6 by its
+   * `/64` (`ipNetwork`). Devices behind one home or office connection share it.
+   */
+  ip_network?: string;
   city?: string;
   country?: string; // ISO 3166-1 alpha-2
   continent?: string;
@@ -29,8 +36,10 @@ function getClientIpFromCloudflare(r: Request): string | undefined {
 
 /** reference: https://developers.cloudflare.com/rules/transform/managed-transforms/reference/#add-visitor-location-headers */
 export function getGeolocationFromCloudflare(r: Request): Geolocation {
+  const ip_address = getClientIpFromCloudflare(r);
   return {
-    ip_address: getClientIpFromCloudflare(r),
+    ip_address,
+    ip_network: ipNetwork(ip_address),
     city: r.headers.get('cf-ipcity') ?? undefined,
     country: r.headers.get('cf-ipcountry') ?? undefined,
     continent: r.headers.get('cf-ipcontinent') ?? undefined,
@@ -45,8 +54,10 @@ export function getGeolocationFromCloudflare(r: Request): Geolocation {
 
 /** reference: https://github.com/vercel/vercel/blob/main/packages/functions/src/headers.ts */
 export function getGeolocationFromVercel(r: Request): Geolocation {
+  const ip_address = r.headers.get('x-real-ip') ?? undefined;
   return {
-    ip_address: r.headers.get('x-real-ip') ?? undefined,
+    ip_address,
+    ip_network: ipNetwork(ip_address),
     city: r.headers.get('x-vercel-ip-city') ?? undefined,
     country: r.headers.get('x-vercel-ip-country') ?? undefined,
     continent: r.headers.get('x-vercel-ip-continent') ?? undefined,
@@ -65,8 +76,10 @@ function stripPort(value: string | null): string | null {
 
 /** reference: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/adding-cloudfront-headers.html#cloudfront-headers-viewer-location */
 export function getGeolocationFromCloudfront(r: Request): Geolocation {
+  const ip_address = stripPort(r.headers.get('CloudFront-Viewer-Address')) ?? undefined;
   return {
-    ip_address: stripPort(r.headers.get('CloudFront-Viewer-Address')) ?? undefined,
+    ip_address,
+    ip_network: ipNetwork(ip_address),
     city: r.headers.get('CloudFront-Viewer-City') ?? undefined,
     country: r.headers.get('CloudFront-Viewer-Country') ?? undefined,
     longitude: toNumber(r.headers.get('CloudFront-Viewer-Longitude')),

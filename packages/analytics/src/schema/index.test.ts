@@ -180,6 +180,15 @@ describe('createTrackEventSchema', () => {
 });
 
 describe('tagsSchema', () => {
+  it("drops the server's network keys a client sends", () => {
+    const tags = tagsSchema.parse({
+      language: 'en',
+      ip_address: '198.51.100.1',
+      ip_network: '198.51.100.1/32',
+    }) as Record<string, unknown>;
+    expect(tags).toEqual({ language: 'en' });
+  });
+
   it('truncates an oversized tag to 1024 characters and keeps the batch', () => {
     const parsed = createTrackEventSchema.parse([
       {

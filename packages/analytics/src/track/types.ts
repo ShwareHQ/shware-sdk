@@ -174,6 +174,23 @@ export interface AppInfo {
   install_referrer?: string;
 }
 
+/**
+ * Where the request came from, as the server saw it: set by the server from the request (for
+ * example from `@shware/http`'s `geolocation()`), never by a client. `tagsSchema` does not accept
+ * these keys, so a client that sends them has them dropped at the events endpoint.
+ */
+export interface NetworkInfo {
+  /** The client's public address, from the edge's connecting-IP header. */
+  ip_address?: string;
+  /**
+   * The network `ip_address` belongs to, in CIDR notation: IPv4 as itself (`203.0.113.7/32`),
+   * IPv6 by its `/64` (`2001:db8:85a3:1234::/64`), written as Postgres prints a `cidr`.
+   * Devices behind one home or office connection share it, while an IPv6 device rotates the low
+   * 64 bits of its own address; `@shware/http`'s `ipNetwork` derives it.
+   */
+  ip_network?: string;
+}
+
 export interface EnvironmentInfo {
   release?: string;
   language?: string;
@@ -427,7 +444,15 @@ export interface UTMParams {
 }
 
 export interface TrackTags
-  extends PlatformInfo, DeviceInfo, AppInfo, EnvironmentInfo, PageInfo, AdvertisingInfo, UTMParams {
+  extends
+    PlatformInfo,
+    DeviceInfo,
+    AppInfo,
+    NetworkInfo,
+    EnvironmentInfo,
+    PageInfo,
+    AdvertisingInfo,
+    UTMParams {
   idempotency_key?: string;
   [key: string]: string | number | boolean | null | undefined;
 }

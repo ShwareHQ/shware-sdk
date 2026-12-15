@@ -63,5 +63,6 @@ export { UidGenerator, uid } from './snowflake';
 export * as MAX_LENGTH from './max-length/index';
 export { timing } from './utils/timing';
 export { getGeolocation } from './utils/geolocation';
+export { ipNetwork } from './utils/ip-network';
 export { forwardToGoogleTagGateway } from './utils/google-tag-gateway';
 export { ISO_3601_1, type ISO3166CountryCode } from './iso/iso-3601-1';
