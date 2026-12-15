@@ -51,6 +51,9 @@ describe('ipNetwork', () => {
       '2001:db8::g',
       '12345::',
       '::ffff:203.0.113.256',
+      '1.2.3.4::',
+      '2001:db8:1.2.3.4::',
+      '2001:db8:1.2.3.4::1',
     ]) {
       expect(ipNetwork(value)).toBeUndefined();
     }

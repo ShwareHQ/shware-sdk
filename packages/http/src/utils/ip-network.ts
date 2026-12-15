@@ -61,12 +61,13 @@ function parseIPv4(address: string): number[] | undefined {
 function parseIPv6(address: string): number[] | undefined {
   const halves = address.split('::');
   if (halves.length > 2) return undefined;
-  const toGroups = (part: string | undefined): number[] | undefined => {
+  // A dotted IPv4 tail is the address's last 32 bits, so only the last half may end in one.
+  const toGroups = (part: string | undefined, last: boolean): number[] | undefined => {
     if (!part) return [];
     const groups: number[] = [];
     const pieces = part.split(':');
     for (const [i, piece] of pieces.entries()) {
-      if (i === pieces.length - 1 && piece.includes('.')) {
+      if (last && i === pieces.length - 1 && piece.includes('.')) {
         const ipv4 = parseIPv4(piece);
         if (!ipv4) return undefined;
         const [a = 0, b = 0, c = 0, d = 0] = ipv4;
@@ -79,8 +80,8 @@ function parseIPv6(address: string): number[] | undefined {
     }
     return groups;
   };
-  const head = toGroups(halves[0]);
-  const tail = toGroups(halves[1]);
+  const head = toGroups(halves[0], halves.length === 1);
+  const tail = toGroups(halves[1], true);
   if (!head || !tail) return undefined;
   if (halves.length === 1) return head.length === 8 ? head : undefined;
   // `::` stands for at least one group of zeros.
