@@ -184,7 +184,7 @@ describe('tagsSchema', () => {
     const tags = tagsSchema.parse({
       language: 'en',
       ip_address: '198.51.100.1',
-      ip_net: '198.51.100.1/32',
+      ip_network: '198.51.100.1/32',
     }) as Record<string, unknown>;
     expect(tags).toEqual({ language: 'en' });
   });

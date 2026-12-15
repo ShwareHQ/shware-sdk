@@ -6,7 +6,7 @@ export type Geolocation = {
    * The network `ip_address` belongs to, in CIDR notation: IPv4 as itself (`/32`), IPv6 by its
    * `/64` (`ipNetwork`). Devices behind one home or office connection share it.
    */
-  ip_net?: string;
+  ip_network?: string;
   city?: string;
   country?: string; // ISO 3166-1 alpha-2
   continent?: string;
@@ -39,7 +39,7 @@ export function getGeolocationFromCloudflare(r: Request): Geolocation {
   const ip_address = getClientIpFromCloudflare(r);
   return {
     ip_address,
-    ip_net: ipNetwork(ip_address),
+    ip_network: ipNetwork(ip_address),
     city: r.headers.get('cf-ipcity') ?? undefined,
     country: r.headers.get('cf-ipcountry') ?? undefined,
     continent: r.headers.get('cf-ipcontinent') ?? undefined,
@@ -57,7 +57,7 @@ export function getGeolocationFromVercel(r: Request): Geolocation {
   const ip_address = r.headers.get('x-real-ip') ?? undefined;
   return {
     ip_address,
-    ip_net: ipNetwork(ip_address),
+    ip_network: ipNetwork(ip_address),
     city: r.headers.get('x-vercel-ip-city') ?? undefined,
     country: r.headers.get('x-vercel-ip-country') ?? undefined,
     continent: r.headers.get('x-vercel-ip-continent') ?? undefined,
@@ -79,7 +79,7 @@ export function getGeolocationFromCloudfront(r: Request): Geolocation {
   const ip_address = stripPort(r.headers.get('CloudFront-Viewer-Address')) ?? undefined;
   return {
     ip_address,
-    ip_net: ipNetwork(ip_address),
+    ip_network: ipNetwork(ip_address),
     city: r.headers.get('CloudFront-Viewer-City') ?? undefined,
     country: r.headers.get('CloudFront-Viewer-Country') ?? undefined,
     longitude: toNumber(r.headers.get('CloudFront-Viewer-Longitude')),

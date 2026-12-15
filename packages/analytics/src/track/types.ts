@@ -188,7 +188,7 @@ export interface NetworkInfo {
    * Devices behind one home or office connection share it, while an IPv6 device rotates the low
    * 64 bits of its own address; `@shware/http`'s `ipNetwork` derives it.
    */
-  ip_net?: string;
+  ip_network?: string;
 }
 
 export interface EnvironmentInfo {
