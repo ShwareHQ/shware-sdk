@@ -17,6 +17,7 @@ import {
   isGoogleAdsGclid,
   isMsclkid,
   isPlaceholderFbclid,
+  isTtclid,
   parseFbc,
   parseGcl,
   parseUetMsclkid,
@@ -100,9 +101,14 @@ export function linkedinFatId(tags: TrackTags): string | undefined {
 /**
  * TikTok's click id, from the URL of this page, else from the `ttclid` cookie that keeps it for
  * the later pages: the pixel's, or the one `resolveClickIdCookies` sets where there is no pixel.
+ *
+ * A value that cannot be a click id (see `isTtclid`) is never sent, from the URL or the cookie:
+ * the pixel can write the cookie from the URL on its own, so this does not rely on
+ * `resolveClickIdCookies` having kept such a value out of it.
  */
 export function tiktokClickId(tags: TrackTags): string | undefined {
-  return tags.ttclid ?? tags._ttclid;
+  if (isTtclid(tags.ttclid)) return tags.ttclid;
+  return isTtclid(tags._ttclid) ? tags._ttclid : undefined;
 }
 
 /** The TikTok pixel's browser id, a cookie only. */

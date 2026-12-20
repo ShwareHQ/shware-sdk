@@ -9,6 +9,7 @@ import {
   formatMsclkid,
   formatUetMsclkid,
   isPlaceholderFbclid,
+  isTtclid,
   parseFbc,
   parseGcl,
   parseUetMsclkid,
@@ -324,6 +325,32 @@ describe('resolveClickIdCookies — TikTok ttclid / _ttp', () => {
     const { cookies, ttclid } = resolve('https://shware.io/?ttclid=E.C.P.two', 'ttclid=E.C.P.one');
     expect(cookies.find((c) => c.name === TTCLID_COOKIE)?.value).toBe('E.C.P.two');
     expect(ttclid).toBe('E.C.P.two');
+  });
+
+  it('takes a placeholder for no click: no cookie from it, and the real earlier click is kept', () => {
+    for (const placeholder of ['__CLICKID__', '_CLICKID_', 'ttclid']) {
+      expect(isTtclid(placeholder)).toBe(false);
+      const fresh = resolve(`https://shware.io/?ttclid=${placeholder}`);
+      expect(fresh.cookies.find((c) => c.name === TTCLID_COOKIE)).toBeUndefined();
+      expect(fresh.ttclid).toBeUndefined();
+
+      const kept = resolve(`https://shware.io/?ttclid=${placeholder}`, 'ttclid=E.C.P.one');
+      expect(kept.cookies.find((c) => c.name === TTCLID_COOKIE)?.value).toBe('E.C.P.one');
+      expect(kept.ttclid).toBe('E.C.P.one');
+    }
+  });
+
+  it('keeps no value longer than the 1,000 characters a click id can have', () => {
+    expect(isTtclid('x'.repeat(1000))).toBe(true);
+    const { cookies, ttclid } = resolve(`https://shware.io/?ttclid=${'x'.repeat(1001)}`);
+    expect(cookies.find((c) => c.name === TTCLID_COOKIE)).toBeUndefined();
+    expect(ttclid).toBeUndefined();
+  });
+
+  it('neither passes on nor re-issues a cookie that holds no click id', () => {
+    const { cookies, ttclid } = resolve('https://shware.io/', 'ttclid=__CLICKID__');
+    expect(cookies.find((c) => c.name === TTCLID_COOKIE)).toBeUndefined();
+    expect(ttclid).toBeUndefined();
   });
 
   it('re-issues _ttp as it is, and never creates it', () => {

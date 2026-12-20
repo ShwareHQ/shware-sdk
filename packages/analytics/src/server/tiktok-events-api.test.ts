@@ -144,6 +144,16 @@ describe('getServerEvent', () => {
     expect(custom).toHaveProperty('properties', undefined);
   });
 
+  it('sends no placeholder or oversized click id, and falls back to the cookie', () => {
+    const ttclid = (tags: object) =>
+      getServerEvent(event({ tags: { page_location: PAGE, ...tags } }), {})?.user.ttclid;
+
+    expect(ttclid({ ttclid: '__CLICKID__' })).toBeUndefined();
+    expect(ttclid({ ttclid: 'x'.repeat(1001) })).toBeUndefined();
+    expect(ttclid({ ttclid: '__CLICKID__', _ttclid: 'REAL' })).toBe('REAL');
+    expect(ttclid({ _ttclid: '__CLICKID__' })).toBeUndefined();
+  });
+
   it('leaves out what is not a website event', () => {
     expect(getServerEvent(event({ platform: 'ios' }), {})).toBeUndefined();
     expect(getServerEvent(event({ platform: 'unknown' }), {})).toBeUndefined();
@@ -192,6 +202,36 @@ describe('sendEvents', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(sent(0).body.data).toHaveLength(1000);
     expect(sent(1).body.data.map((e) => e.event_id)).toEqual(['e-1000']);
+  });
+
+  it('leaves out an event whose time cannot be read, which would fail the whole request', async () => {
+    await sendEvents('token', 'CPIXEL', [event({ id: 'bad', created_at: '' }), event()]);
+
+    const { data } = sent().body;
+    expect(data.map((e) => e.event_id)).toEqual(['event-1']);
+    expect(data[0].event_time).toBe(1797760800);
+  });
+
+  it("retries TikTok's rate limit, which it answers with a 401", async () => {
+    const limited = '{"code":40100,"message":"Too many requests.","request_id":"r"}';
+    fetchMock.mockImplementationOnce(async () => new Response(limited, { status: 401 }));
+
+    const sending = sendEvents('token', 'CPIXEL', [event()]);
+    await vi.runAllTimersAsync();
+    await sending;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a 401 for a missing access token', async () => {
+    const refused = '{"code":40104,"message":"Access token is empty.","request_id":"r"}';
+    fetchMock.mockImplementation(async () => new Response(refused, { status: 401 }));
+
+    await expect(sendEvents('', 'CPIXEL', [event()])).rejects.toMatchObject({
+      status: 401,
+      body: refused,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('throws the refusal, without the access token', async () => {

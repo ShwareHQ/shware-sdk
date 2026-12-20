@@ -199,6 +199,24 @@ export function formatMsclkid(clickId: string): string {
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
 }
 
+/** "ttclid can be up to 1,000 characters long". */
+const MAX_TTCLID_LENGTH = 1000;
+// The macro an ad's URL template carries where TikTok writes the click id, left unreplaced when
+// the destination URL is opened to check it rather than reached by a click; and, as for
+// `fbclid`, the parameter's own name typed by hand.
+const PLACEHOLDER_TTCLID = /^(_*clickid_*|ttclid)$/i;
+
+/**
+ * Whether a value can be a TikTok click id. TikTok documents it as opaque, up to 1,000
+ * characters: anything longer is not one, and neither is a placeholder — an unreplaced
+ * `__CLICKID__` macro, or `?ttclid=ttclid`. Such a value is neither kept in the cookie, where
+ * it would displace a real earlier click and could be made large enough to weigh on every
+ * request, nor sent to TikTok.
+ */
+export function isTtclid(value: string | null | undefined): value is string {
+  return !!value && value.length <= MAX_TTCLID_LENGTH && !PLACEHOLDER_TTCLID.test(value);
+}
+
 export type ResolveClickIdCookiesInput = {
   /** The absolute request URL (must include the query string). */
   url: string;
@@ -433,8 +451,13 @@ export function resolveClickIdCookies(
   // does, and restores what Safari caps at 7 days when the pixel wrote it through
   // `document.cookie`. `_ttp`, the pixel's browser id, is re-issued as it is, never created.
   // ref: https://business-api.tiktok.com/portal/docs/send-tiktok-click-id-ttclid/v1.3
-  const urlTtclid = params.get('ttclid') || undefined;
-  const existingTtclid = jar[TTCLID_COOKIE] || undefined;
+  //
+  // A value that cannot be a click id (see `isTtclid`) counts as no click: from the URL it
+  // neither mints a cookie nor displaces the one of a real earlier click, and a cookie holding
+  // one is not passed on or re-issued. It is left for the pixel to overwrite, never deleted here.
+  const paramTtclid = params.get('ttclid');
+  const urlTtclid = isTtclid(paramTtclid) ? paramTtclid : undefined;
+  const existingTtclid = isTtclid(jar[TTCLID_COOKIE]) ? jar[TTCLID_COOKIE] : undefined;
   if (urlTtclid && urlTtclid !== existingTtclid) {
     set(TTCLID_COOKIE, urlTtclid, TTCLID_TTL_MS);
     result.ttclid = urlTtclid;

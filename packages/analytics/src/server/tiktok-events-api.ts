@@ -159,6 +159,25 @@ async function assertAccepted(response: Response): Promise<void> {
   }
 }
 
+/** "Too many requests (exceeded API quota limit)": the endpoint's 1,000 queries per second. */
+const RATE_LIMITED = 40100;
+const RETRY_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+/**
+ * What a later attempt may get past: the statuses `fetch` retries by default, and TikTok's rate
+ * limit, which it answers with a 401 — the status of a missing access token too (code 40104),
+ * which no retry will fix, so the code in the body decides.
+ */
+async function shouldRetry(response: Response): Promise<boolean> {
+  if (RETRY_STATUSES.has(response.status)) return true;
+  if (response.status !== 401) return false;
+  try {
+    return ((await response.json()) as { code?: unknown }).code === RATE_LIMITED;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendEvents(
   accessToken: string,
   pixelId: string,
@@ -170,6 +189,8 @@ export async function sendEvents(
 ) {
   const serverEvents = events
     .filter((event) => !IGNORED_EVENTS.includes(event.name))
+    // An unreadable time would go out as `event_time: null`, which fails the whole request.
+    .filter((event) => !Number.isNaN(Date.parse(event.created_at)))
     .map((event) => getServerEvent(event, data, actionSource))
     .filter((event): event is TikTokEvent => event !== undefined);
 
@@ -185,6 +206,7 @@ export async function sendEvents(
       method: 'POST',
       // Retried although a POST: the platform deduplicates on the `event_id` each event carries.
       retries: 3,
+      retryCondition: shouldRetry,
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',

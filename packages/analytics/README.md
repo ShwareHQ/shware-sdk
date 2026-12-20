@@ -1278,6 +1278,8 @@ token in its settings.
 - ttclid: from url params, else the `ttclid` cookie. TikTok wants it with every event of the visit,
   and only the landing URL carries it, so register the click-id middleware: it keeps the click in
   the cookie the TikTok pixel itself would write.
+  A value over the 1,000 characters a click id can have, or a placeholder (an unreplaced
+  `__CLICKID__` macro, `?ttclid=ttclid`), is neither kept in the cookie nor sent.
 - \_ttp: the pixel's browser id, sent when the site also runs the TikTok pixel.
 - email, phone number (E.164) and user id are normalized and SHA-256 hashed; IP address, user agent
   and language go as they are.

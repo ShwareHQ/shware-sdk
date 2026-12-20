@@ -67,6 +67,7 @@ export {
   parseUetMsclkid,
   formatUetMsclkid,
   formatMsclkid,
+  isTtclid,
   FBC_COOKIE,
   RDT_CID_COOKIE,
   GCL_AW_COOKIE,
