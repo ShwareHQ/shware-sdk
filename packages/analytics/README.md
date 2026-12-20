@@ -385,6 +385,7 @@ import {
   metaConversions,
   redditConversions,
   setupConversions,
+  tiktokConversions,
 } from '@shware/analytics/server';
 
 export const conversions = setupConversions({
@@ -395,6 +396,10 @@ export const conversions = setupConversions({
       customEvents: ['onboarding_completed'],
     }),
     redditConversions({ accessToken: env.REDDIT_CONVERSIONS_API_ACCESS_TOKEN, pixelId: 'a2_xxx' }),
+    tiktokConversions({
+      accessToken: env.TIKTOK_EVENTS_API_ACCESS_TOKEN,
+      pixelId: 'CXXXXXXXXXXXXXXXXXXX',
+    }),
     linkedinConversions({
       accessToken: env.LINKEDIN_CONVERSIONS_API_ACCESS_TOKEN,
       conversions: { sign_up: 7654321, purchase: 7654322 },
@@ -1201,9 +1206,9 @@ placement) files the ad as organic or unassigned.
 Each tag is named after where it was read. A URL parameter keeps its own name (`fbclid`, `gclid`,
 `msclkid`, `oppref`, `ScCid`); an ad platform's first-party cookie keeps the cookie's name, which
 starts with an underscore (`_fbc`, `_fbp`, `_gcl_aw`, `_gcl_gb`, `_uetmsclkid`, `_rdt_cid`,
-`_rdt_uuid`, `__oppref`, `__obref`). The one exception is LinkedIn's `li_fat_id` cookie, named
-like its URL parameter, which the tags keep as `_li_fat_id`. A tag is never filled from the other
-source.
+`_rdt_uuid`, `_ttp`, `__oppref`, `__obref`). The exceptions are LinkedIn's `li_fat_id` and TikTok's
+`ttclid` cookies, named like their URL parameters, which the tags keep as `_li_fat_id` and
+`_ttclid`. A tag is never filled from the other source.
 
 - Channel classification reads the URL parameters only: they are this visit's click, where a click
   cookie lives on for weeks after it.
@@ -1227,6 +1232,8 @@ the landing URL:
 | `_gcl_aw` / `_gcl_gb`     | gtag                                                         | their remaining 90 days                                            |
 | `_fbp`, `_rdt_uuid`       | the Meta / Reddit pixel                                      | 90 days, as the pixel itself rewrites them on every page           |
 | `_rdt_cid`, `_uetmsclkid` | the Reddit pixel / UET tag, and this middleware from the URL | 90 days, as their pixel does                                       |
+| `ttclid`                  | the TikTok pixel, and this middleware from the URL           | 13 months, as the pixel does                                       |
+| `_ttp`                    | the TikTok pixel                                             | 13 months, as the pixel does                                       |
 | `__oppref`                | oaiq, and this middleware from `oppref`                      | 30 days                                                            |
 | `__obref`                 | oaiq                                                         | 365 days                                                           |
 
@@ -1259,6 +1266,24 @@ We strongly recommend using the Reddit Pixel and Conversions API (CAPI) together
 
 - rdt_cid: from url params, else the `_rdt_cid` cookie
 - \_rdt_uuid: from a first-party cookie
+
+### TikTok
+
+`tiktokConversions` reports to the [Events API 2.0](https://business-api.tiktok.com/portal/docs/setup-guide-for-web/v1.3)
+under a pixel: create one in Events Manager (it needs no tag on the site) and generate the access
+token in its settings.
+
+- Only a website's events are sent: one from an app, or with no `page_location`, is left out. The
+  Events API takes app events from allowlisted advertisers alone, under a TikTok App ID.
+- ttclid: from url params, else the `ttclid` cookie. TikTok wants it with every event of the visit,
+  and only the landing URL carries it, so register the click-id middleware: it keeps the click in
+  the cookie the TikTok pixel itself would write.
+- \_ttp: the pixel's browser id, sent when the site also runs the TikTok pixel.
+- email, phone number (E.164) and user id are normalized and SHA-256 hashed; IP address, user agent
+  and language go as they are.
+- `event_id` is the event's id. A site that also runs the TikTok pixel has to send it the same id
+  (`ttq.track(name, properties, { event_id })`) for the two to be deduplicated.
+- `testEventCode`, from the pixel's Test Events tab, sends the events as test events.
 
 ### LinkedIn
 

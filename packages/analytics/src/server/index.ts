@@ -10,6 +10,14 @@ export { sendEvents as sendRedditEvents, redditConversions } from './reddit-conv
 export { sendEvents as sendLinkedinEvents, linkedinConversions } from './linkedin-conversions-api';
 export { sendEvents as sendOpenAIEvents, openaiConversions } from './openai-conversions-api';
 export {
+  sendEvents as sendTikTokEvents,
+  tiktokConversions,
+  getServerEvent as getTikTokEvent,
+  type TikTokEvent,
+  type TikTokUser,
+  type TikTokConversionsOptions,
+} from './tiktok-events-api';
+export {
   createGoogleDataManager,
   type GoogleDataManager,
   type GoogleDataManagerCredentials,
@@ -64,6 +72,7 @@ export {
   GCL_AW_COOKIE,
   GCL_GB_COOKIE,
   UET_MSCLKID_COOKIE,
+  TTCLID_COOKIE,
   type ResolveClickIdCookiesInput,
   type ResolveClickIdCookiesResult,
   type ParsedFbc,

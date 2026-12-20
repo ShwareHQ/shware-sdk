@@ -188,6 +188,10 @@ export const tagsSchema = object({
   rdt_cid: optional(tagText),
   _rdt_cid: optional(tagText),
   _rdt_uuid: optional(tagText),
+  // TikTok Ads
+  ttclid: optional(tagText),
+  _ttclid: optional(tagText),
+  _ttp: optional(tagText),
   // LinkedIn Ads
   li_fat_id: optional(tagText),
   _li_fat_id: optional(tagText),
@@ -198,7 +202,6 @@ export const tagsSchema = object({
   // other click ids
   ko_click_id: optional(tagText),
   ScCid: optional(tagText),
-  ttclid: optional(tagText),
   twclid: optional(tagText),
   yclid: optional(tagText),
   epik: optional(tagText),

@@ -295,6 +295,16 @@ export interface AdvertisingInfo {
   _rdt_uuid?: string;
   /** @deprecated Renamed to `_rdt_uuid` in 9.0.0; still read from clients on an older version. */
   rdt_uuid?: string;
+  // TikTok Ads
+  ttclid?: string;
+  /**
+   * TikTok's click id cookie. The cookie itself is named `ttclid`, like the URL parameter; the
+   * underscore is ours, to keep the two apart. Written by the pixel, and by
+   * `resolveClickIdCookies` from the URL.
+   */
+  _ttclid?: string;
+  /** The TikTok pixel's browser id cookie. */
+  _ttp?: string;
   // LinkedIn Ads
   li_fat_id?: string;
   /**
@@ -311,7 +321,6 @@ export interface AdvertisingInfo {
   // Other ad platforms
   ko_click_id?: string; // Kakao Ads
   ScCid?: string; // Snapchat Ads, spelled as Snapchat appends it
-  ttclid?: string; // TikTok Ads
   twclid?: string; // Twitter Ads (X Ads)
   yclid?: string; // Yandex Ads
   epik?: string; // Pinterest Ads

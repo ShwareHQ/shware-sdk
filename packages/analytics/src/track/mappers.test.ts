@@ -3,6 +3,7 @@ import { IGNORED_EVENTS } from '../third-parties/ignored-events';
 import { mapFBEvent, mapItems as mapFBItems, normalize } from './fbq';
 import { NON_AD_EVENTS, mapContents, mapOAIEvent, oaiCustomEventName, toMinorUnits } from './oaiq';
 import { mapRDTEvent, mapServerStandardEvent } from './rdt';
+import { isStandardTTQEvent, mapTTQEvent, normalizeTTQPhone } from './ttq';
 import { mapUETEvent } from './uetq';
 
 const purchase = {
@@ -198,6 +199,75 @@ describe('mapRDTEvent', () => {
     expect(mapServerStandardEvent('Purchase')).toBe('PURCHASE');
     expect(mapServerStandardEvent('Lead')).toBe('LEAD');
     expect(mapServerStandardEvent('SignUp')).toBe('SIGN_UP');
+  });
+});
+
+describe('mapTTQEvent', () => {
+  it('maps purchase onto the standard TikTok event, with its order and products', () => {
+    expect(mapTTQEvent('purchase', purchase)).toEqual({
+      standard: true,
+      event: 'Purchase',
+      properties: {
+        currency: 'USD',
+        value: 99.5,
+        order_id: 'txn-1',
+        content_type: 'product',
+        content_ids: ['sku-1', 'sku-2'],
+        num_items: 3,
+        contents: [
+          { content_id: 'sku-1', content_name: 'One', price: 49.5, quantity: 1 },
+          { content_id: 'sku-2', content_name: 'Two', price: 25, quantity: 2 },
+        ],
+      },
+    });
+  });
+
+  it("maps the events TikTok has a standard event for, under TikTok's case-sensitive names", () => {
+    const events = [
+      ['add_payment_info', 'AddPaymentInfo'],
+      ['add_to_cart', 'AddToCart'],
+      ['add_to_wishlist', 'AddToWishlist'],
+      ['sign_up', 'CompleteRegistration'],
+      ['login', 'CompleteRegistration'],
+      ['contact', 'Contact'],
+      ['customize_product', 'CustomizeProduct'],
+      ['find_location', 'FindLocation'],
+      ['begin_checkout', 'InitiateCheckout'],
+      ['generate_lead', 'Lead'],
+      ['schedule', 'Schedule'],
+      ['search', 'Search'],
+      ['trial_begin', 'StartTrial'],
+      ['submit_application', 'SubmitApplication'],
+      ['subscribe', 'Subscribe'],
+      ['view_item', 'ViewContent'],
+    ] as const;
+    for (const [name, event] of events) {
+      expect(mapTTQEvent(name)).toMatchObject({ standard: true, event });
+      expect(isStandardTTQEvent(name)).toBe(true);
+    }
+    expect(mapTTQEvent('search', { search_term: 'shoes' }).properties).toEqual({
+      search_string: 'shoes',
+    });
+  });
+
+  it('reports anything else as a custom event under its own name', () => {
+    expect(mapTTQEvent('quest_done', { value: 3, currency: 'eur', quest: 7 })).toEqual({
+      standard: false,
+      event: 'quest_done',
+      properties: { value: 3, currency: 'EUR' },
+    });
+    expect(isStandardTTQEvent('page_view')).toBe(false);
+  });
+});
+
+describe('normalizeTTQPhone', () => {
+  it('writes a number as E.164, and refuses what is not one', () => {
+    expect(normalizeTTQPhone('(+1)2133734253')).toBe('+12133734253');
+    expect(normalizeTTQPhone('+1 213-373.4253')).toBe('+12133734253');
+    expect(normalizeTTQPhone('12133734253')).toBe('+12133734253');
+    expect(normalizeTTQPhone('0044 20 7946 0958')).toBe('+442079460958');
+    expect(normalizeTTQPhone('call me')).toBeUndefined();
+    expect(normalizeTTQPhone('12345')).toBeUndefined();
   });
 });
 

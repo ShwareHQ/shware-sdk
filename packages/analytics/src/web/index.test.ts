@@ -166,16 +166,32 @@ describe('getTags', () => {
       _rdt_cid: 'RDT_FROM_COOKIE',
       __oppref: 'OPP_FROM_COOKIE',
       __obref: '123e4567-e89b-42d3-a456-426614174000',
+      _ttp: 'UqBuLHl7TuWsDXUu-ViOGOLA5YP',
     };
     for (const [name, value] of Object.entries(cookies)) document.cookie = `${name}=${value}`;
     // The Insight Tag's cookie has the URL parameter's name.
     document.cookie = 'li_fat_id=LI_FROM_COOKIE';
+    // So has TikTok's click cookie.
+    document.cookie = 'ttclid=TT_FROM_COOKIE';
 
     const tags = await getTags();
 
-    expect(tags).toMatchObject({ ...cookies, _li_fat_id: 'LI_FROM_COOKIE' });
+    expect(tags).toMatchObject({
+      ...cookies,
+      _li_fat_id: 'LI_FROM_COOKIE',
+      _ttclid: 'TT_FROM_COOKIE',
+    });
     // A cookie never stands in for a click id: those name the visit's channel.
-    for (const key of ['fbclid', 'gclid', 'wbraid', 'msclkid', 'rdt_cid', 'li_fat_id', 'oppref']) {
+    for (const key of [
+      'fbclid',
+      'gclid',
+      'wbraid',
+      'msclkid',
+      'rdt_cid',
+      'li_fat_id',
+      'oppref',
+      'ttclid',
+    ]) {
       expect(tags).not.toHaveProperty(key, expect.anything());
     }
     expect(tags).not.toHaveProperty('fbc', expect.anything());
@@ -191,7 +207,7 @@ describe('getTags', () => {
       _li_fat_id: 'LI_FROM_COOKIE',
     });
 
-    for (const name of [...Object.keys(cookies), 'li_fat_id']) {
+    for (const name of [...Object.keys(cookies), 'li_fat_id', 'ttclid']) {
       document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
     }
   });

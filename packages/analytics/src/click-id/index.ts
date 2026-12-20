@@ -43,6 +43,10 @@ const OPPREF_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const OBREF_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 // bat.js's own expiry for _uetmsclkid (`msClkIdExpirationTime`), the Microsoft Ads click window.
 const MSCLKID_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+// TikTok's pixel keeps `ttclid` and `_ttp` for 13 months from their last use.
+// ref: https://ads.tiktok.com/help/article/using-cookies-with-tiktok-pixel
+const TTCLID_TTL_MS = 390 * 24 * 60 * 60 * 1000;
+const TTP_TTL_MS = 390 * 24 * 60 * 60 * 1000;
 // gtag's own expiry for _gcl_* — 90 days, the length of a Google Ads click's upload window.
 const GCL_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 // Tolerate a little clock skew when validating a creationTime against "now".
@@ -55,6 +59,9 @@ export const GCL_GB_COOKIE = '_gcl_gb';
 export const UET_MSCLKID_COOKIE = '_uetmsclkid';
 export const RDT_UUID_COOKIE = '_rdt_uuid';
 export const FBP_COOKIE = '_fbp';
+/** TikTok's click id cookie, named as the URL parameter is. */
+export const TTCLID_COOKIE = 'ttclid';
+export const TTP_COOKIE = '_ttp';
 export const OPPREF_COOKIE = '__oppref';
 export const OBREF_COOKIE = '__obref';
 /** OpenAI's consent cookie; `false` is the visitor's opt-out, on which oaiq deletes its cookies. */
@@ -245,6 +252,8 @@ export type ResolveClickIdCookiesResult = {
   wbraid?: string;
   /** The resolved Microsoft Ads click id (from the URL or `_uetmsclkid`), 32-hex form. */
   msclkid?: string;
+  /** The resolved TikTok click id (from the URL or the `ttclid` cookie). */
+  ttclid?: string;
 };
 
 function searchParams(url: string): URLSearchParams {
@@ -413,6 +422,28 @@ export function resolveClickIdCookies(
     result.msclkid = existingMsclkid;
     if (refresh) set(UET_MSCLKID_COOKIE, formatUetMsclkid(existingMsclkid), MSCLKID_TTL_MS);
   }
+
+  // --- TikTok ttclid / _ttp ---
+  // TikTok asks for the click id with every event of the visit, and only the landing URL carries
+  // it. Its pixel keeps it in a first-party cookie named `ttclid`; a site without the pixel is
+  // told to "parse and store the ttclid on your own", in a cookie of that name, refreshed
+  // whenever a new one arrives, for "28 days or more" — TikTok applies the attribution window
+  // itself. So the same cookie is written here from the URL, at the pixel's own lifetime, 13
+  // months from the last use: the re-issue (default on, see `refresh`) slides it as the pixel
+  // does, and restores what Safari caps at 7 days when the pixel wrote it through
+  // `document.cookie`. `_ttp`, the pixel's browser id, is re-issued as it is, never created.
+  // ref: https://business-api.tiktok.com/portal/docs/send-tiktok-click-id-ttclid/v1.3
+  const urlTtclid = params.get('ttclid') || undefined;
+  const existingTtclid = jar[TTCLID_COOKIE] || undefined;
+  if (urlTtclid && urlTtclid !== existingTtclid) {
+    set(TTCLID_COOKIE, urlTtclid, TTCLID_TTL_MS);
+    result.ttclid = urlTtclid;
+  } else if (existingTtclid) {
+    result.ttclid = existingTtclid;
+    if (refresh) set(TTCLID_COOKIE, existingTtclid, TTCLID_TTL_MS);
+  }
+  const existingTtp = jar[TTP_COOKIE] || undefined;
+  if (existingTtp && refresh) set(TTP_COOKIE, existingTtp, TTP_TTL_MS);
 
   return result;
 }

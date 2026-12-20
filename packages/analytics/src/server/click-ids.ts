@@ -98,6 +98,19 @@ export function linkedinFatId(tags: TrackTags): string | undefined {
 }
 
 /**
+ * TikTok's click id, from the URL of this page, else from the `ttclid` cookie that keeps it for
+ * the later pages: the pixel's, or the one `resolveClickIdCookies` sets where there is no pixel.
+ */
+export function tiktokClickId(tags: TrackTags): string | undefined {
+  return tags.ttclid ?? tags._ttclid;
+}
+
+/** The TikTok pixel's browser id, a cookie only. */
+export function tiktokTtp(tags: TrackTags): string | undefined {
+  return tags._ttp;
+}
+
+/**
  * OpenAI's `oppref`: the pixel captures it from the landing URL and keeps it in `__oppref` for
  * the later pages, and "the API does not capture `oppref` for you".
  * ref: https://developers.openai.com/ads/measurement-pixel#cookie-expiry
