@@ -171,7 +171,7 @@ export async function getTags() {
     epik: params.get('epik') ?? undefined,
     // The ad platforms' first-party cookies, raw and under the cookie's own name, for the
     // conversion senders only: they carry the click to the later pages and visits where the
-    // URL no longer does. `_fbc`, `_rdt_cid`, `_gcl_*` and `_uetmsclkid` are kept alive
+    // URL no longer does. `_fbc`, `_rdt_cid`, `_gcl_*`, `_uetmsclkid` and `ttclid` are kept alive
     // server-side (see @shware/analytics/server resolveClickIdCookies); the rest are the pixels'.
     _fbc: parsed._fbc || undefined,
     _fbp: parsed._fbp || undefined,
@@ -183,6 +183,9 @@ export async function getTags() {
     // The Insight Tag's cookie is itself named `li_fat_id`; renamed so it cannot pass for the
     // URL parameter.
     _li_fat_id: parsed.li_fat_id || undefined,
+    // So is TikTok's click cookie, named `ttclid`.
+    _ttclid: parsed.ttclid || undefined,
+    _ttp: parsed._ttp || undefined,
     __oppref: parsed.__oppref || undefined,
     __obref: parsed.__obref || undefined,
     // utm params

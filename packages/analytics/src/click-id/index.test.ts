@@ -4,10 +4,12 @@ import {
   GCL_AW_COOKIE,
   GCL_GB_COOKIE,
   RDT_CID_COOKIE,
+  TTCLID_COOKIE,
   UET_MSCLKID_COOKIE,
   formatMsclkid,
   formatUetMsclkid,
   isPlaceholderFbclid,
+  isTtclid,
   parseFbc,
   parseGcl,
   parseUetMsclkid,
@@ -287,6 +289,78 @@ describe('resolveClickIdCookies — _rdt_cid', () => {
     });
     expect(cookies.find((c) => c.name === RDT_CID_COOKIE)?.value).toBe('RDT2');
     expect(rdt_cid).toBe('RDT2');
+  });
+});
+
+describe('resolveClickIdCookies — TikTok ttclid / _ttp', () => {
+  const resolve = (url: string, cookieHeader = '', extra = {}) =>
+    resolveClickIdCookies({ domain: '.shware.io', url, cookieHeader, now: NOW, ...extra });
+  const THIRTEEN_MONTHS = 390 * 86400;
+
+  it("keeps ttclid from the URL in the pixel's own cookie, for its 13 months", () => {
+    const { cookies, ttclid } = resolve('https://shware.io/?ttclid=E.C.P.one');
+    expect(cookies.find((c) => c.name === TTCLID_COOKIE)).toMatchObject({
+      name: 'ttclid',
+      value: 'E.C.P.one',
+      maxAge: THIRTEEN_MONTHS,
+      domain: '.shware.io',
+    });
+    expect(ttclid).toBe('E.C.P.one');
+  });
+
+  it('re-issues the stored click on the later pages, and not with refresh: false', () => {
+    const later = resolve('https://shware.io/pricing', 'ttclid=E.C.P.one');
+    expect(later.cookies.find((c) => c.name === TTCLID_COOKIE)).toMatchObject({
+      value: 'E.C.P.one',
+      maxAge: THIRTEEN_MONTHS,
+    });
+    expect(later.ttclid).toBe('E.C.P.one');
+
+    const kept = resolve('https://shware.io/pricing', 'ttclid=E.C.P.one', { refresh: false });
+    expect(kept.cookies.find((c) => c.name === TTCLID_COOKIE)).toBeUndefined();
+    expect(kept.ttclid).toBe('E.C.P.one');
+  });
+
+  it('replaces the cookie when a new click arrives', () => {
+    const { cookies, ttclid } = resolve('https://shware.io/?ttclid=E.C.P.two', 'ttclid=E.C.P.one');
+    expect(cookies.find((c) => c.name === TTCLID_COOKIE)?.value).toBe('E.C.P.two');
+    expect(ttclid).toBe('E.C.P.two');
+  });
+
+  it('takes a placeholder for no click: no cookie from it, and the real earlier click is kept', () => {
+    for (const placeholder of ['__CLICKID__', '_CLICKID_', 'ttclid']) {
+      expect(isTtclid(placeholder)).toBe(false);
+      const fresh = resolve(`https://shware.io/?ttclid=${placeholder}`);
+      expect(fresh.cookies.find((c) => c.name === TTCLID_COOKIE)).toBeUndefined();
+      expect(fresh.ttclid).toBeUndefined();
+
+      const kept = resolve(`https://shware.io/?ttclid=${placeholder}`, 'ttclid=E.C.P.one');
+      expect(kept.cookies.find((c) => c.name === TTCLID_COOKIE)?.value).toBe('E.C.P.one');
+      expect(kept.ttclid).toBe('E.C.P.one');
+    }
+  });
+
+  it('keeps no value longer than the 1,000 characters a click id can have', () => {
+    expect(isTtclid('x'.repeat(1000))).toBe(true);
+    const { cookies, ttclid } = resolve(`https://shware.io/?ttclid=${'x'.repeat(1001)}`);
+    expect(cookies.find((c) => c.name === TTCLID_COOKIE)).toBeUndefined();
+    expect(ttclid).toBeUndefined();
+  });
+
+  it('neither passes on nor re-issues a cookie that holds no click id', () => {
+    const { cookies, ttclid } = resolve('https://shware.io/', 'ttclid=__CLICKID__');
+    expect(cookies.find((c) => c.name === TTCLID_COOKIE)).toBeUndefined();
+    expect(ttclid).toBeUndefined();
+  });
+
+  it('re-issues _ttp as it is, and never creates it', () => {
+    const withPixel = resolve('https://shware.io/', '_ttp=ttp-1').cookies;
+    expect(withPixel.find((c) => c.name === '_ttp')).toMatchObject({
+      value: 'ttp-1',
+      maxAge: THIRTEEN_MONTHS,
+    });
+    const without = resolve('https://shware.io/?ttclid=E.C.P.one').cookies;
+    expect(without.find((c) => c.name === '_ttp')).toBeUndefined();
   });
 });
 

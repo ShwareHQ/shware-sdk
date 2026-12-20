@@ -8,7 +8,14 @@ export class ConversionsApiError extends Error {
   override readonly name = 'ConversionsApiError';
 
   constructor(
-    readonly platform: 'meta' | 'reddit' | 'openai' | 'linkedin' | 'microsoft' | 'google',
+    readonly platform:
+      | 'meta'
+      | 'reddit'
+      | 'openai'
+      | 'linkedin'
+      | 'microsoft'
+      | 'google'
+      | 'tiktok',
     readonly status: number,
     /** The platform's response body. For Google, always a sanitized JSON string containing operation. */
     readonly body: string

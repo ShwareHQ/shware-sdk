@@ -59,7 +59,7 @@ function sharedCacheable(value: string | null): boolean {
 /**
  * TanStack Start request middleware that persists the ad platforms' first-party cookies on the
  * document response: `_fbc`, `_fbp`, `_gcl_aw` / `_gcl_gb`, `_rdt_cid`, `_rdt_uuid`,
- * `_uetmsclkid`, `__oppref` and `__obref`.
+ * `_uetmsclkid`, `ttclid`, `_ttp`, `__oppref` and `__obref`.
  *
  * Setting `_fbc` here — on the top document via an HTTP `Set-Cookie` header, before any client JS
  * runs — is what Meta officially recommends and the only reliable way to keep the cookie alive for
